@@ -1245,6 +1245,118 @@ describe('flag-level migration failures', () => {
 		]);
 	});
 
+	function eppoFlagWithAudienceFilter(): EppoFlag {
+		const flag = eppoFlag();
+		const [production] = flag.environments ?? [];
+		if (!production) throw new Error('Test flag is missing Production');
+		production.active = true;
+		flag.allocations?.unshift({
+			id: 999,
+			key: 'holdout',
+			name: 'Holdout',
+			environment_id: 100,
+			type: 'FEATURE_GATE',
+			enabled: true,
+			percent_exposure: 1,
+			is_default: false,
+			variation_weight: [{ id: 4999, variation_id: 10, weight: 100 }],
+			targeting_rules: [],
+			audiences: [{ audience_id: 8, type: 'IS_IN' }],
+		});
+		return flag;
+	}
+
+	function mockDatadogForEppoNewFlag(): void {
+		ddMock
+			.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+			.reply(200, { data: [], meta: { total: 0 } });
+		ddMock.onGet(`${DD_BASE}/api/v2/feature-flags`).reply(200, {
+			data: [],
+			meta: { page: { total: 0 } },
+		});
+		ddMock.onGet(`${DD_BASE}/api/v2/feature-flags/environments`).reply(200, {
+			data: [ddEnvironment('dd-prod', 'Production', true)],
+		});
+	}
+
+	function flagWriteRequests(): string[] {
+		return [
+			...ddMock.history.post,
+			...ddMock.history.put,
+			...ddMock.history.delete,
+		]
+			.map((r) => r.url?.replace(DD_BASE, '') ?? '')
+			.filter((url) => !url.startsWith('/api/v2/feature-flags/saved-filters'));
+	}
+
+	it('fails a live Eppo flag in an active environment whose audience was not migrated', async () => {
+		const flag = eppoFlagWithAudienceFilter();
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/feature-flags`).reply(200, [flag]);
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/audiences`).reply(200, [
+			{
+				id: 8,
+				name: 'Empty',
+				description: '',
+				targeting_rules: [],
+				is_archived: false,
+			},
+		]);
+		mockDatadogForEppoNewFlag();
+
+		await runEppoMigration('dd-api-key', 'dd-app-key', DD_SITE, false, {
+			nonInteractive: {
+				envMap: [['Production', 'Production']],
+				flagKeys: [flag.key],
+			},
+			doExport: false,
+		});
+
+		const report = parseLastJsonOutput(stdoutWrites);
+		expect(report.summary).toMatchObject({ errored: 1, created: 0, synced: 0 });
+		expect(report.success).toBe(false);
+		expect(report.failures).toEqual([
+			{
+				key: flag.key,
+				error:
+					'Flag "flag-with-bad-variant" (Production): targeting filter "Holdout" uses audience "Empty", which could not be migrated as a saved filter: Audience has no targeting rules.',
+			},
+		]);
+		expect(flagWriteRequests()).toEqual([]);
+		expect(process.exitCode).toBe(1);
+	});
+
+	it('reports Eppo audiences as failed when the audience phase fails', async () => {
+		const flag = eppoFlagWithAudienceFilter();
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/feature-flags`).reply(200, [flag]);
+		eppoMock
+			.onGet(`${EPPO_BASE}/api/v1/audiences`)
+			.reply(500, { message: 'Eppo is down' });
+		mockDatadogForEppoNewFlag();
+
+		await runEppoMigration('dd-api-key', 'dd-app-key', DD_SITE, false, {
+			nonInteractive: {
+				envMap: [['Production', 'Production']],
+				flagKeys: [flag.key],
+			},
+			doExport: false,
+		});
+
+		const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+			typeof parseLastJsonOutput
+		> & { savedFilters?: unknown[] };
+		expect(report.summary).toMatchObject({ errored: 1, created: 0 });
+		expect(report.savedFilters).toEqual([
+			{
+				status: 'failed',
+				sourceId: '8',
+				sourceName: '8',
+				details: 'Audience migration failed: Eppo is down',
+			},
+		]);
+		expect(flagWriteRequests()).toEqual([]);
+		expect(process.exitCode).toBe(1);
+	});
+
 	it.each([
 		[
 			'a big segment',
@@ -1389,7 +1501,10 @@ describe('flag-level migration failures', () => {
 			},
 		};
 
-		function mockExistingFlagSync(flag: LDFlag): void {
+		function mockExistingFlagSync(
+			flag: LDFlag,
+			{ mockProductionSegments = true, variants = [] as unknown[] } = {},
+		): void {
 			ldMock.onGet(`${LD_BASE}/api/v2/projects`).reply(200, {
 				items: [{ key: 'proj', name: 'Project' }],
 				totalCount: 1,
@@ -1409,18 +1524,20 @@ describe('flag-level migration failures', () => {
 			ldMock
 				.onGet(`${LD_BASE}/api/v2/teams`)
 				.reply(200, { items: [], totalCount: 0 });
-			ldMock
-				.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
-				.reply(200, {
-					items: [
-						{
-							key: 'synced-power-users',
-							name: 'Power users',
-							unbounded: true,
-							_external: 'hightouch',
-						},
-					],
-				});
+			if (mockProductionSegments) {
+				ldMock
+					.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
+					.reply(200, {
+						items: [
+							{
+								key: 'synced-power-users',
+								name: 'Power users',
+								unbounded: true,
+								_external: 'hightouch',
+							},
+						],
+					});
+			}
 			ddMock
 				.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
 				.reply(200, { data: [], meta: { total: 0 } });
@@ -1446,7 +1563,7 @@ describe('flag-level migration failures', () => {
 			});
 			ddMock
 				.onGet(`${DD_BASE}/api/v2/feature-flags/dd-flag-1`)
-				.reply(200, ddFlagDetail());
+				.reply(200, ddFlagDetail(variants));
 			ddMock.onPut(/\/api\/v2\/feature-flags\/dd-flag-1/).reply(200, {});
 			ddMock
 				.onPost(/\/api\/v2\/feature-flags\/dd-flag-1\/environments\//)
@@ -1513,6 +1630,168 @@ describe('flag-level migration failures', () => {
 			);
 		});
 
+		function segmentRule(id: string, segmentKey: string) {
+			return {
+				_id: id,
+				variation: 0,
+				trackEvents: false,
+				clauses: [
+					{
+						_id: `${id}-c1`,
+						attribute: 'segmentMatch',
+						op: 'segmentMatch',
+						values: [segmentKey],
+						contextKind: 'user',
+						negate: false,
+					},
+				],
+			};
+		}
+
+		it.each([
+			false,
+			true,
+		])('limits a segment read failure to its environment (dryRun=%s)', async (dryRun) => {
+			const flag = ldFlag();
+			const production = flag.environments?.production;
+			if (!production) throw new Error('Test flag is missing production');
+			production.rules = [segmentRule('r1', 'prod-segment')] as never;
+			(flag.environments as Record<string, typeof production>).staging = {
+				...production,
+				on: true,
+				rules: [segmentRule('r2', 'beta-users')] as never,
+				_environmentName: 'Staging',
+			};
+			mockExistingFlagSync(flag, {
+				mockProductionSegments: false,
+				variants: [
+					{ id: 'v-true', key: 'true', name: 'On', value: 'true' },
+					{ id: 'v-false', key: 'false', name: 'Off', value: 'false' },
+				],
+			});
+			ldMock
+				.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
+				.reply(403, { message: 'Access denied' });
+			ldMock
+				.onGet(`${LD_BASE}/api/v2/segments/proj/staging?limit=50`)
+				.reply(200, {
+					items: [{ key: 'beta-users', name: 'Beta users', included: ['u1'] }],
+				});
+			ddMock
+				.onPost(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+				.reply(200, { data: { id: 'sf-beta' } });
+
+			await runLaunchDarklyMigration(
+				'dd-api-key',
+				'dd-app-key',
+				DD_SITE,
+				dryRun,
+				{
+					nonInteractive: {
+						projectKey: 'proj',
+						envMap: [
+							['production', 'Production'],
+							['staging', 'Staging'],
+						],
+						flagKeys: [flag.key],
+					},
+					doExport: false,
+				},
+			);
+
+			const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+				typeof parseLastJsonOutput
+			> & { savedFilters?: Array<Record<string, unknown>> };
+			expect(report.failures).toEqual([]);
+			expect(report.summary).toMatchObject({ synced: 1, errored: 0 });
+			expect(report.failures).toEqual([]);
+			expect(process.exitCode).toBeUndefined();
+			expect(report.savedFilters).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						status: 'failed',
+						sourceId: 'prod-segment',
+						environment: 'production',
+						details: expect.stringMatching(
+							/^Failed to read the segment from LaunchDarkly: /,
+						),
+					}),
+					expect.objectContaining({
+						status: 'created',
+						sourceId: 'beta-users',
+						environment: 'staging',
+					}),
+				]),
+			);
+			expect(
+				report.savedFilters?.some(
+					(r) => r.environment === 'staging' && r.status === 'failed',
+				),
+			).toBe(false);
+
+			const writes = dryRun
+				? (report.requests ?? []).map((r) => `${r.method} ${r.path}`)
+				: [...ddMock.history.post, ...ddMock.history.put].map(
+						(r) => `${r.method?.toUpperCase()} ${r.url?.replace(DD_BASE, '')}`,
+					);
+			expect(writes).toContain(
+				'POST /api/v2/feature-flags/dd-flag-1/environments/dd-prod/disable',
+			);
+			expect(writes.some((w) => w.includes('dd-prod/allocations'))).toBe(false);
+			expect(writes.some((w) => w.includes('dd-staging/allocations'))).toBe(
+				true,
+			);
+		});
+
+		it.each([
+			false,
+			true,
+		])('fails a new flag whose mapped environment could not be read (dryRun=%s)', async (dryRun) => {
+			const flag = ldFlag();
+			const production = flag.environments?.production;
+			if (!production) throw new Error('Test flag is missing production');
+			production.rules = [segmentRule('r1', 'prod-segment')] as never;
+			mockLaunchDarklyNewFlag(flag);
+			ldMock
+				.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
+				.reply(403, { message: 'Access denied' });
+			ddMock
+				.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+				.reply(200, { data: [], meta: { total: 0 } });
+
+			await runLaunchDarklyMigration(
+				'dd-api-key',
+				'dd-app-key',
+				DD_SITE,
+				dryRun,
+				{
+					nonInteractive: {
+						projectKey: 'proj',
+						envMap: [['production', 'Production']],
+						flagKeys: [flag.key],
+					},
+					doExport: false,
+				},
+			);
+
+			const report = parseLastJsonOutput(stdoutWrites);
+			expect(report.summary).toMatchObject({ created: 0, errored: 1 });
+			expect(report.failures).toEqual([
+				{
+					key: flag.key,
+					error: expect.stringContaining(
+						'Rule uses segment "prod-segment", which could not be migrated as a saved filter: Failed to read the segment from LaunchDarkly: ',
+					),
+				},
+			]);
+			expect(process.exitCode).toBe(1);
+			expect(
+				ddMock.history.post.some(
+					(r) => r.url === `${DD_BASE}/api/v2/feature-flags`,
+				),
+			).toBe(false);
+		});
+
 		it('still fails when the blocked targeting is in an active environment', async () => {
 			const flag = ldFlag();
 			const production = flag.environments?.production;
@@ -1545,7 +1824,10 @@ describe('flag-level migration failures', () => {
 		});
 	});
 
-	it('fails LaunchDarkly flags in a dry run when segment planning fails', async () => {
+	it.each([
+		true,
+		false,
+	])('fails LaunchDarkly flags when their segments cannot be read (dryRun=%s)', async (dryRun) => {
 		const flag = ldFlag();
 		const production = flag.environments?.production;
 		if (!production) throw new Error('Test flag is missing production');
@@ -1570,15 +1852,24 @@ describe('flag-level migration failures', () => {
 		ldMock
 			.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
 			.reply(403, { message: 'Access denied' });
+		ddMock
+			.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+			.reply(200, { data: [], meta: { total: 0 } });
 
-		await runLaunchDarklyMigration('dd-api-key', 'dd-app-key', DD_SITE, true, {
-			nonInteractive: {
-				projectKey: 'proj',
-				envMap: [['production', 'Production']],
-				flagKeys: [flag.key],
+		await runLaunchDarklyMigration(
+			'dd-api-key',
+			'dd-app-key',
+			DD_SITE,
+			dryRun,
+			{
+				nonInteractive: {
+					projectKey: 'proj',
+					envMap: [['production', 'Production']],
+					flagKeys: [flag.key],
+				},
+				doExport: false,
 			},
-			doExport: false,
-		});
+		);
 
 		const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
 			typeof parseLastJsonOutput
@@ -1589,11 +1880,15 @@ describe('flag-level migration failures', () => {
 			{
 				key: flag.key,
 				error: expect.stringMatching(
-					/^Rule uses not in segment "beta-users", which could not be migrated as a saved filter: Segment migration failed: /,
+					/^Rule uses not in segment "beta-users", which could not be migrated as a saved filter: Failed to read the segment from LaunchDarkly: /,
 				),
 			},
 		]);
-		expect(report.requests).toEqual([]);
+		if (dryRun) {
+			expect(report.requests).toEqual([]);
+		} else {
+			expect([...ddMock.history.post, ...ddMock.history.put]).toEqual([]);
+		}
 		expect(report.savedFilters).toEqual([
 			expect.objectContaining({
 				status: 'failed',

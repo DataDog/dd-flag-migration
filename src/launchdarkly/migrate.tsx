@@ -1201,7 +1201,11 @@ async function executeMigration(
 			console.log(
 				chalk.yellow(`  ⚠ Segment dry-run planning failed: ${message}`),
 			);
-			console.log(chalk.dim('    Flags with segmentMatch clauses will fail.'));
+			console.log(
+				chalk.dim(
+					'    Flags fail when targeting the migration writes uses a segment.',
+				),
+			);
 		}
 	} else {
 		try {
@@ -1244,7 +1248,11 @@ async function executeMigration(
 			savedFilterResults = failed.results;
 			unmigratedSegmentReasons = failed.unmigratedReasons;
 			console.log(chalk.yellow(`  ⚠ Segment migration failed: ${message}`));
-			console.log(chalk.dim('    Flags with segmentMatch clauses will fail.'));
+			console.log(
+				chalk.dim(
+					'    Flags fail when targeting the migration writes uses a segment.',
+				),
+			);
 		}
 	}
 

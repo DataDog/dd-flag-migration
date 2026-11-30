@@ -846,7 +846,7 @@ async function executeDatadogMigration(
 			}
 			console.log(
 				chalk.yellow(
-					`  Saved filter migration failed (${message}) — flags that reference saved filters will fail`,
+					`  Saved filter migration failed (${message}) — flags fail when targeting the migration writes references a saved filter`,
 				),
 			);
 		}

@@ -234,6 +234,7 @@ describe('Datadog migration workflow', () => {
 			withStaging: boolean;
 			existing: boolean;
 			targetSavedFilterList?: number;
+			productionTargeting?: 'missing-saved-filter' | 'experiment';
 		}) {
 			const { productionStatus, withStaging, existing } = options;
 			for (const [base, org] of [
@@ -261,6 +262,8 @@ describe('Datadog migration workflow', () => {
 						}),
 					],
 				});
+				const experimentTargeting =
+					options.productionTargeting === 'experiment';
 				const sourceTargeting =
 					org === 'source'
 						? [
@@ -268,10 +271,11 @@ describe('Datadog migration workflow', () => {
 									key: 'internal',
 									name: 'Internal',
 									type: 'FEATURE_GATE',
-									targeting_rules: [
-										{ conditions: [{ saved_filter_id: 'source-missing' }] },
-									],
+									targeting_rules: experimentTargeting
+										? []
+										: [{ conditions: [{ saved_filter_id: 'source-missing' }] }],
 									variant_weights: [{ variant_id: 'source-on', value: 100 }],
+									...(experimentTargeting ? { experiment_id: 'exp-1' } : {}),
 								},
 							]
 						: [];
@@ -412,6 +416,46 @@ describe('Datadog migration workflow', () => {
 				},
 			]);
 			expect(process.exitCode).toBe(1);
+		});
+
+		it.each([
+			false,
+			true,
+		])('syncs an existing flag whose inactive environment has unsupported targeting (dryRun=%s)', async (dryRun) => {
+			const envMap = multiEnvInventory({
+				productionStatus: 'DISABLED',
+				withStaging: true,
+				existing: true,
+				productionTargeting: 'experiment',
+			});
+			const report = await runWith(envMap, dryRun);
+			expect(report.failures).toEqual([]);
+			expect(report.skippedFlags ?? []).toEqual([]);
+			expect(report.summary).toMatchObject({ synced: 1, skipped: 0 });
+			const writes = writePaths(report, dryRun);
+			expect(writes).toContain(
+				'POST /api/v2/feature-flags/target-flag/environments/target-prod/disable',
+			);
+			expect(writes.some((w) => w.includes('target-prod/allocations'))).toBe(
+				false,
+			);
+		});
+
+		it('skips a new flag whose inactive mapped environment has unsupported targeting', async () => {
+			const envMap = multiEnvInventory({
+				productionStatus: 'DISABLED',
+				withStaging: true,
+				existing: false,
+				productionTargeting: 'experiment',
+			});
+			const report = await runWith(envMap, false);
+			expect(report.summary).toMatchObject({ created: 0, skipped: 1 });
+			expect(report.skippedFlags).toEqual([
+				{
+					key: 'config',
+					reason: expect.stringContaining('is linked to an experiment'),
+				},
+			]);
 		});
 
 		it('records failed saved filter rows when the saved filter phase fails', async () => {

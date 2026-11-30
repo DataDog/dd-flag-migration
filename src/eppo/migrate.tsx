@@ -758,7 +758,7 @@ async function confirmMigration(
 		audienceMigrationError = msg;
 		console.log(
 			chalk.yellow(
-				`  Audience migration failed (${msg}) — flags will use inline targeting conditions; flags that reference audiences will fail`,
+				`  Audience migration failed (${msg}) — flags will use inline targeting conditions; flags fail when targeting the migration writes references an audience`,
 			),
 		);
 		console.log();

@@ -392,12 +392,20 @@ export function failedSegmentPhase(
 
 /**
  * Report results for refs that never reach saved filter creation: segments that
- * could not be fetched, deleted segments, and match-none segments.
+ * could not be read or were not found, deleted segments, and match-none segments.
  */
 function preflightSegmentResult(
 	ref: SegmentRef,
 	segment: LDSegment | undefined,
+	readError: string | undefined,
 ): SavedFilterResult | undefined {
+	if (!segment && readError !== undefined) {
+		return {
+			...segmentResultSource(ref),
+			status: 'failed',
+			details: `Failed to read the segment from LaunchDarkly: ${readError}`,
+		};
+	}
 	if (!segment) {
 		return {
 			...segmentResultSource(ref),
@@ -468,23 +476,33 @@ function groupSegmentRefsByEnv(refs: SegmentRef[]): Map<string, Set<string>> {
 	return neededByEnv;
 }
 
+interface ReferencedSegments {
+	segmentsByKey: Map<string, Map<string, LDSegment>>;
+	/**
+	 * LaunchDarkly read errors by environment key. Refs in these environments
+	 * whose segment was not read fail; other environments are unaffected.
+	 */
+	readErrors: Map<string, string>;
+}
+
 async function fetchReferencedSegments(
 	ldApiKey: string,
 	projectKey: string,
 	refs: SegmentRef[],
 	stats: SegmentMigrationStats,
-): Promise<Map<string, Map<string, LDSegment>>> {
+): Promise<ReferencedSegments> {
 	const neededByEnv = groupSegmentRefsByEnv(refs);
 	const fetchSpinner = createSpinner(
 		'Fetching segments from LaunchDarkly…',
 	).start();
 	const segmentsByKey = new Map<string, Map<string, LDSegment>>();
+	const readErrors = new Map<string, string>();
 
-	try {
-		for (const [envKey, neededKeys] of neededByEnv) {
-			const envSegments = new Map<string, LDSegment>();
-			segmentsByKey.set(envKey, envSegments);
+	for (const [envKey, neededKeys] of neededByEnv) {
+		const envSegments = new Map<string, LDSegment>();
+		segmentsByKey.set(envKey, envSegments);
 
+		try {
 			const allSegments = await fetchSegments(ldApiKey, projectKey, envKey);
 			for (const seg of allSegments) {
 				if (neededKeys.has(seg.key)) {
@@ -500,19 +518,29 @@ async function fetchReferencedSegments(
 						envSegments.set(key, seg);
 					} else {
 						fetchSpinner.warn(
-							`Segment "${key}" not found in env "${envKey}" — flags whose rules use it will fail`,
+							`Segment "${key}" not found in env "${envKey}" — flags fail when targeting the migration writes uses it`,
 						);
 						stats.skipped++;
 					}
 				}
 			}
+		} catch (err) {
+			const error = formatAxiosError(err);
+			readErrors.set(envKey, error);
+			fetchSpinner.warn(
+				`Failed to fetch segments in env "${envKey}": ${error} — flags fail when targeting the migration writes in this environment uses them`,
+			);
 		}
-		fetchSpinner.succeed('Fetched segments from LaunchDarkly');
-		return segmentsByKey;
-	} catch (err) {
-		fetchSpinner.fail('Failed to fetch segments from LaunchDarkly');
-		throw err;
 	}
+
+	if (readErrors.size === 0) {
+		fetchSpinner.succeed('Fetched segments from LaunchDarkly');
+	} else {
+		fetchSpinner.warn(
+			`Fetched segments from LaunchDarkly; ${readErrors.size} environment(s) failed`,
+		);
+	}
+	return { segmentsByKey, readErrors };
 }
 
 function formatAxiosError(err: unknown): string {
@@ -582,7 +610,7 @@ export async function migrateSegments(params: {
 	}
 
 	// ── Step 2: Fetch segments from LD ────────────────────────────────────────
-	const segmentsByKey = await fetchReferencedSegments(
+	const { segmentsByKey, readErrors } = await fetchReferencedSegments(
 		ldApiKey,
 		projectKey,
 		refs,
@@ -628,9 +656,19 @@ export async function migrateSegments(params: {
 
 	for (const ref of refs) {
 		const segment = segmentsByKey.get(ref.envKey)?.get(ref.segmentKey);
-		const preflight = preflightSegmentResult(ref, segment);
+		const readError = segment ? undefined : readErrors.get(ref.envKey);
+		const preflight = preflightSegmentResult(ref, segment, readError);
 		if (preflight) results.push(preflight);
-		if (!segment) continue; // fetch failed; already counted as skipped
+		if (!segment) {
+			if (readError !== undefined) {
+				stats.failures.push({
+					segmentKey: ref.segmentKey,
+					envKey: ref.envKey,
+					error: readError,
+				});
+			}
+			continue; // not found (counted as skipped) or not read (failed)
+		}
 
 		if (segment.deleted || segment.unbounded) {
 			stats.skipped++;
@@ -1067,7 +1105,7 @@ export async function planDryRunSegments(params: {
 		};
 	}
 
-	const segmentsByKey = await fetchReferencedSegments(
+	const { segmentsByKey, readErrors } = await fetchReferencedSegments(
 		ldApiKey,
 		projectKey,
 		refs,
@@ -1080,9 +1118,19 @@ export async function planDryRunSegments(params: {
 	let placeholderIndex = 0;
 	for (const ref of refs) {
 		const segment = segmentsByKey.get(ref.envKey)?.get(ref.segmentKey);
-		const preflight = preflightSegmentResult(ref, segment);
+		const readError = segment ? undefined : readErrors.get(ref.envKey);
+		const preflight = preflightSegmentResult(ref, segment, readError);
 		if (preflight) results.push(preflight);
-		if (!segment) continue; // fetch failed; already counted as skipped
+		if (!segment) {
+			if (readError !== undefined) {
+				stats.failures.push({
+					segmentKey: ref.segmentKey,
+					envKey: ref.envKey,
+					error: readError,
+				});
+			}
+			continue; // not found (counted as skipped) or not read (failed)
+		}
 
 		if (segment.deleted || segment.unbounded) {
 			stats.skipped++;
