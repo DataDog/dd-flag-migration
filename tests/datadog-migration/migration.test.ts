@@ -592,7 +592,7 @@ describe('buildDatadogAllocations', () => {
 		).toEqual([{ saved_filter_id: 'target-filter' }]);
 	});
 
-	it('skips the flag when a saved filter could not be migrated', () => {
+	it('blocks the flag when a saved filter could not be migrated', () => {
 		const flag = sourceFlag();
 		flag.environments[0].allocations = [
 			allocation({
@@ -602,7 +602,31 @@ describe('buildDatadogAllocations', () => {
 		];
 		expect(
 			buildDatadogAllocations(flag, mapping([['source-prod', [targetProd]]])),
-		).toEqual({ flagSkip: 'Saved filter missing could not be migrated' });
+		).toEqual({
+			flagSkip: 'Saved filter missing could not be migrated',
+			unmigratedSavedFilter: true,
+		});
+		expect(
+			buildDatadogAllocations(
+				flag,
+				mapping([['source-prod', [targetProd]]]),
+				new Map(),
+				new Map([
+					[
+						'missing',
+						{
+							name: 'Beta users',
+							reason:
+								'Name conflicts with an existing saved filter in the target org',
+						},
+					],
+				]),
+			),
+		).toEqual({
+			flagSkip:
+				'Saved filter "Beta users" (missing) could not be migrated: Name conflicts with an existing saved filter in the target org',
+			unmigratedSavedFilter: true,
+		});
 	});
 
 	it('skips the flag when a weight references an unknown variant', () => {

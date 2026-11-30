@@ -323,6 +323,32 @@ export interface SegmentMigrationResult {
 	 * for the migration report.
 	 */
 	results: SavedFilterResult[];
+	/**
+	 * "segKey:envKey:negated" → why no saved filter is available. Flags that
+	 * reference these segments are blocked with this reason.
+	 */
+	unmigratedReasons: Map<string, string>;
+}
+
+function bigSegmentReason(segment: LDSegment): string {
+	const kind = segment._external
+		? `synced from ${segment._external}`
+		: 'a list over 15,000 entries';
+	return `Big segment (${kind}); LaunchDarkly does not return its members, so it cannot be copied to a saved filter`;
+}
+
+function unmigratedSegmentReasons(
+	results: readonly SavedFilterResult[],
+): Map<string, string> {
+	const reasons = new Map<string, string>();
+	for (const result of results) {
+		if (result.status !== 'skipped' && result.status !== 'failed') continue;
+		reasons.set(
+			`${result.sourceId}:${result.environment}:${result.negated ?? false}`,
+			result.details ?? 'Saved filter was not migrated',
+		);
+	}
+	return reasons;
 }
 
 const UNSUPPORTED_SEGMENT_REASON =
@@ -365,6 +391,15 @@ function preflightSegmentResult(
 			...segmentResultSource(ref, segment),
 			status: 'skipped',
 			details: 'Segment is deleted in LaunchDarkly',
+		};
+	}
+	// Checked before match-none: big segments look empty because LaunchDarkly
+	// omits their members.
+	if (segment.unbounded) {
+		return {
+			...segmentResultSource(ref, segment),
+			status: 'skipped',
+			details: bigSegmentReason(segment),
 		};
 	}
 	if (isMatchNoneSegment(segment)) {
@@ -523,6 +558,7 @@ export async function migrateSegments(params: {
 			segmentConstantLookup,
 			stats,
 			results,
+			unmigratedReasons: new Map(),
 		};
 	}
 
@@ -577,7 +613,7 @@ export async function migrateSegments(params: {
 		if (preflight) results.push(preflight);
 		if (!segment) continue; // fetch failed; already counted as skipped
 
-		if (segment.deleted) {
+		if (segment.deleted || segment.unbounded) {
 			stats.skipped++;
 			continue;
 		}
@@ -875,17 +911,25 @@ export async function migrateSegments(params: {
 	const reusedPendingFilters = pendingFilters.filter((p) => p.isReused);
 	for (const pending of reusedPendingFilters) {
 		const { ref, segment, namePrefix } = pending;
-		const existingId = savedFilterLookup.get(segmentLookupKey(ref));
+		const lookupKey = segmentLookupKey(ref);
+		const existingId = savedFilterLookup.get(lookupKey);
 		if (!existingId) continue;
 		const source = segmentResultSource(ref, segment);
+		// The existing saved filter keeps stale targeting unless the update
+		// succeeds, so dependent flags must not reference it.
+		const markUnavailable = (result: SavedFilterResult) => {
+			savedFilterLookup.delete(lookupKey);
+			results.push(result);
+		};
 
 		const targetingRules = ref.negated
 			? buildNegatedRules(segment)
 			: buildNonNegatedRules(segment);
 		if (targetingRules === null) {
-			results.push({
+			stats.skipped++;
+			markUnavailable({
 				...source,
-				status: 'reused',
+				status: 'skipped',
 				datadogId: existingId,
 				details: `Existing saved filter was not updated: ${UNSUPPORTED_SEGMENT_REASON}`,
 			});
@@ -899,9 +943,10 @@ export async function migrateSegments(params: {
 			namePrefix,
 		);
 		if (name === null) {
-			results.push({
+			stats.skipped++;
+			markUnavailable({
 				...source,
-				status: 'reused',
+				status: 'skipped',
 				datadogId: existingId,
 				details: `Existing saved filter was not updated: name would exceed ${SAVED_FILTER_NAME_MAX_BYTES} bytes`,
 			});
@@ -955,7 +1000,7 @@ export async function migrateSegments(params: {
 				envKey: ref.envKey,
 				error,
 			});
-			results.push({
+			markUnavailable({
 				...source,
 				status: 'failed',
 				datadogName: name,
@@ -974,6 +1019,7 @@ export async function migrateSegments(params: {
 		segmentConstantLookup,
 		stats,
 		results,
+		unmigratedReasons: unmigratedSegmentReasons(results),
 	};
 }
 
@@ -1011,6 +1057,7 @@ export async function planDryRunSegments(params: {
 			segmentConstantLookup,
 			stats,
 			results,
+			unmigratedReasons: new Map(),
 		};
 	}
 
@@ -1031,7 +1078,7 @@ export async function planDryRunSegments(params: {
 		if (preflight) results.push(preflight);
 		if (!segment) continue; // fetch failed; already counted as skipped
 
-		if (segment.deleted) {
+		if (segment.deleted || segment.unbounded) {
 			stats.skipped++;
 			continue;
 		}
@@ -1080,5 +1127,6 @@ export async function planDryRunSegments(params: {
 		segmentConstantLookup,
 		stats,
 		results,
+		unmigratedReasons: unmigratedSegmentReasons(results),
 	};
 }

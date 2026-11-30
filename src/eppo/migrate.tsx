@@ -79,6 +79,7 @@ import {
 	buildEppoFlagTags,
 	buildVariants,
 	classifyExistingFlag,
+	findEppoAudienceBlockers,
 	findEppoMigrationBlockers,
 	getEnvsToDisable,
 	getEnvsToEnable,
@@ -87,6 +88,7 @@ import {
 	mapVariationType,
 	matchDatadogTeamHandle,
 	toCreateFlagVariants,
+	type UnmigratedAudience,
 } from './helpers/migration.js';
 import type {
 	DryRunFile,
@@ -703,6 +705,8 @@ async function confirmMigration(
 	let fingerprintLookup: Map<string, string> | undefined;
 	let savedFilterLookup: Map<number, string> | undefined;
 	let savedFilterResults: SavedFilterResult[] | undefined;
+	let unmigratedAudiences = new Map<number, UnmigratedAudience>();
+	let audienceMigrationError: string | undefined;
 	let phase1Subheader: string | undefined;
 	try {
 		console.log(
@@ -719,6 +723,7 @@ async function confirmMigration(
 		fingerprintLookup = audienceResult.fingerprintLookup;
 		savedFilterLookup = audienceResult.savedFilterLookup;
 		savedFilterResults = audienceResult.results;
+		unmigratedAudiences = audienceResult.unmigrated;
 		dryRunRequests.push(...audienceResult.dryRunRequests);
 		if (audienceResult.stats.discovered > 0) {
 			const {
@@ -749,9 +754,10 @@ async function confirmMigration(
 			? ((err.response?.data as { message?: string } | undefined)?.message ??
 				err.message)
 			: String(err);
+		audienceMigrationError = msg;
 		console.log(
 			chalk.yellow(
-				`  Audience migration failed (${msg}) — flags will use inline targeting conditions`,
+				`  Audience migration failed (${msg}) — flags will use inline targeting conditions; flags that reference audiences will not be migrated`,
 			),
 		);
 		console.log();
@@ -1019,12 +1025,21 @@ async function confirmMigration(
 				);
 				// New flags and re-migrations, legacy ones included, fail on the same
 				// conditions.
-				const blockers = findEppoMigrationBlockers(
-					flag,
-					envMapping,
-					allocations,
-					bucketingMode,
-				);
+				const blockers = [
+					...findEppoMigrationBlockers(
+						flag,
+						envMapping,
+						allocations,
+						bucketingMode,
+					),
+					...findEppoAudienceBlockers(
+						flag,
+						envMapping,
+						savedFilterLookup,
+						unmigratedAudiences,
+						audienceMigrationError,
+					),
+				];
 				if (blockers.length > 0) {
 					doFail(flag.key, blockers.join(' '));
 					continue;

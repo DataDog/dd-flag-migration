@@ -31,6 +31,8 @@ export interface LDClause {
 export interface LDRollout {
 	variations: Array<{ variation: number; weight: number }>;
 	contextKind?: string;
+	/** Attribute LaunchDarkly buckets the rollout by. Omitted means the context key. */
+	bucketBy?: string;
 }
 
 export interface LDProgressiveRolloutConfig {
@@ -165,6 +167,13 @@ export interface LDSegment {
 	excludedContexts: LDSegmentContext[];
 	rules: LDRule[];
 	deleted: boolean;
+	/**
+	 * Big segment: a list over 15,000 entries or a segment synced from an
+	 * external store. LaunchDarkly does not return its members.
+	 */
+	unbounded?: boolean;
+	/** External store backing a synced segment, such as "hightouch". */
+	_external?: string;
 	_flags: Array<{ key: string; name: string }>;
 }
 

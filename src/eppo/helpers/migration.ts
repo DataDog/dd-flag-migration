@@ -649,6 +649,69 @@ export function findEppoMigrationBlockers(
 	return blockers;
 }
 
+/** Why an Eppo audience has no Datadog saved filter. */
+export interface UnmigratedAudience {
+	name: string;
+	reason: string;
+}
+
+/**
+ * Find served Eppo targeting filters whose audience references cannot be
+ * reproduced. Dropping a reference would widen the targeting filter (it would
+ * serve every subject if it has no other targeting), so the flag is blocked:
+ *
+ * - `IS_NOT_IN`: Datadog saved filter references cannot be negated;
+ * - an audience without a saved filter (skipped, failed, or not migrated at
+ *   all when `savedFilterLookup` is undefined).
+ *
+ * Disabled and unexposed targeting filters serve nobody and are ignored.
+ */
+export function findEppoAudienceBlockers(
+	flag: EppoFlag,
+	mapping: EnvironmentMappingInput<number>,
+	savedFilterLookup: ReadonlyMap<number, string> | undefined,
+	unmigrated: ReadonlyMap<number, UnmigratedAudience> = new Map(),
+	audienceMigrationError?: string,
+): string[] {
+	const environments = new Map(
+		(flag.environments ?? []).map((env) => [env.id, env]),
+	);
+	const blockers: string[] = [];
+	for (const [eppoEnvId] of mapping) {
+		const envName = environments.get(eppoEnvId)?.name ?? String(eppoEnvId);
+		const reasons = new Set<string>();
+		for (const alloc of servedAllocations(flag, eppoEnvId)) {
+			if (alloc.percent_exposure === 0) continue;
+			const label = `targeting filter "${alloc.name || alloc.key}"`;
+			for (const reference of alloc.audiences ?? []) {
+				const issue = unmigrated.get(reference.audience_id);
+				const audience = issue
+					? `audience "${issue.name}"`
+					: `audience ${reference.audience_id}`;
+				if (reference.type === 'IS_NOT_IN') {
+					reasons.add(
+						`${label} excludes subjects in ${audience}, but Datadog saved filters cannot be negated. Migrate this flag manually.`,
+					);
+					continue;
+				}
+				if (savedFilterLookup?.has(reference.audience_id)) continue;
+				const why =
+					issue?.reason ??
+					(savedFilterLookup === undefined
+						? `audience migration failed${audienceMigrationError ? ` (${audienceMigrationError})` : ''}`
+						: 'it is not an active Eppo audience');
+				reasons.add(
+					`${label} uses ${audience}, which could not be migrated as a saved filter: ${why}.`,
+				);
+			}
+		}
+		for (const reason of reasons) {
+			blockers.push(`Flag "${flag.key}" (${envName}): ${reason}`);
+		}
+	}
+	return blockers;
+}
+
 // ─── Team Tags ───────────────────────────────────────────────────────────────
 
 /** Index the names of active Eppo teams by the IDs of the flags they own. */

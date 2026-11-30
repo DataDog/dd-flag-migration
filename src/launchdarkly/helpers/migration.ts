@@ -206,7 +206,7 @@ export type SegmentMatchResolution =
 	| { combine: 'AND'; savedFilterIds: string[] }
 	| { combine: 'OR'; savedFilterIds: string[] }
 	| { match: boolean }
-	| { skip: string };
+	| { skip: string; unmigratedSavedFilter?: true };
 
 /**
  * Resolve a segmentMatch clause to saved filter IDs.
@@ -214,37 +214,46 @@ export type SegmentMatchResolution =
  * negate:true  → AND semantics → combine:"AND" (all ids in one targeting rule)
  * Constant segment results are folded so empty segments do not require
  * synthetic saved filters.
+ *
+ * A segment without a saved filter returns `skip`, which blocks the whole flag:
+ * dropping the clause would widen (`in`) or invert (`not in`) the rule.
+ * `unmigratedReasons` ("segKey:envKey:negated" → reason) explains why.
  */
 export function resolveSegmentMatch(
 	clause: LDClause,
 	envKey: string,
 	savedFilterLookup: Map<string, string>,
 	segmentConstantLookup: Map<string, boolean> = new Map(),
+	unmigratedReasons: ReadonlyMap<string, string> = new Map(),
 ): SegmentMatchResolution {
 	if ((clause.values as unknown[]).length === 0) {
 		return { skip: 'segment not migrated' };
 	}
 
 	const savedFilterIds: string[] = [];
-	let hasMissingSegment = false;
 	for (const segKey of clause.values as string[]) {
 		const mapKey = `${segKey}:${envKey}:${clause.negate}`;
 		if (segmentConstantLookup.has(mapKey)) continue;
 		const id = savedFilterLookup.get(mapKey);
 		if (id) {
 			savedFilterIds.push(id);
-		} else {
-			hasMissingSegment = true;
+			continue;
 		}
+		const reason = unmigratedReasons.get(mapKey);
+		const segment = `${clause.negate ? 'not in ' : ''}segment "${segKey}"`;
+		return {
+			skip: reason
+				? `Rule uses ${segment}, which could not be migrated as a saved filter: ${reason}`
+				: `Rule uses ${segment}, which could not be migrated as a saved filter`,
+			unmigratedSavedFilter: true,
+		};
 	}
 
 	if (clause.negate) {
-		if (hasMissingSegment) return { skip: 'segment not migrated' };
 		if (savedFilterIds.length === 0) return { match: true };
 		return { combine: 'AND', savedFilterIds };
 	}
 
-	if (hasMissingSegment) return { skip: 'segment not migrated' };
 	if (savedFilterIds.length === 0) return { match: false };
 
 	return { combine: 'OR', savedFilterIds };
@@ -259,20 +268,50 @@ export interface SkipResult {
 	hasProgressiveRollout?: boolean;
 }
 
+/** LaunchDarkly attributes that bucket by the context key, as Datadog does. */
+const KEY_BUCKETING_ATTRIBUTES = new Set(['key', '/key']);
+
+/**
+ * Explain why a rollout's bucketing cannot be reproduced, if it cannot. Datadog
+ * buckets every subject by its targeting key, so a split bucketed by another
+ * attribute would assign subjects differently. A rollout serving a single
+ * variation is unaffected.
+ */
+function unsupportedBucketBy(
+	rollout: LDRollout | undefined,
+	location: string,
+): string | undefined {
+	const bucketBy = rollout?.bucketBy;
+	if (!bucketBy || KEY_BUCKETING_ATTRIBUTES.has(bucketBy)) return undefined;
+	const servedVariations = rollout.variations.filter((v) => v.weight > 0);
+	if (servedVariations.length < 2) return undefined;
+	return `${location} splits traffic by "${bucketBy}", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by key in LaunchDarkly, or migrate this flag manually`;
+}
+
 /** Check if a flag should be skipped, checking only the selected environments */
 export function shouldSkipFlag(flag: LDFlag, envNames: string[]): SkipResult {
+	let hasProgressiveRollout = false;
+	let warn: string | undefined;
+
 	for (const envName of envNames) {
 		const envConfig = flag.environments?.[envName];
 		if (!envConfig) continue;
 
-		// Check for progressive rollouts — need async release status check
+		// Progressive rollouts need an async release status check, which does
+		// not replace the checks below.
 		if (envConfig.fallthrough.progressiveRolloutConfig) {
-			return { skip: false, hasProgressiveRollout: true };
+			hasProgressiveRollout = true;
 		}
+		const fallthroughBucketBy = unsupportedBucketBy(
+			envConfig.fallthrough.rollout,
+			`The default rule in ${envName}`,
+		);
+		if (fallthroughBucketBy) return { skip: true, reason: fallthroughBucketBy };
 
-		for (const rule of envConfig.rules) {
+		for (let ri = 0; ri < envConfig.rules.length; ri++) {
+			const rule = envConfig.rules[ri];
 			if (rule.progressiveRolloutConfig) {
-				return { skip: false, hasProgressiveRollout: true };
+				hasProgressiveRollout = true;
 			}
 
 			for (const clause of rule.clauses) {
@@ -283,18 +322,26 @@ export function shouldSkipFlag(flag: LDFlag, envNames: string[]): SkipResult {
 					}
 				}
 			}
+
+			if (rule.disabled) continue;
+			const ruleBucketBy = unsupportedBucketBy(
+				rule.rollout,
+				`${rule.description ? `Rule "${rule.description}"` : `Rule ${ri + 1}`} in ${envName}`,
+			);
+			if (ruleBucketBy) return { skip: true, reason: ruleBucketBy };
 		}
 
-		// Check for prerequisites — migrate but warn
+		// Prerequisites — migrate but warn
 		if (envConfig.prerequisites.length > 0) {
-			return {
-				skip: false,
-				warn: 'Flag has prerequisites which are not enforced in Datadog',
-			};
+			warn ??= 'Flag has prerequisites which are not enforced in Datadog';
 		}
 	}
 
-	return { skip: false };
+	return {
+		skip: false,
+		...(warn ? { warn } : {}),
+		...(hasProgressiveRollout ? { hasProgressiveRollout } : {}),
+	};
 }
 
 // ─── Variant Building ────────────────────────────────────────────────────────
@@ -367,10 +414,20 @@ function uniqueVariantKey(preferredKey: string, usedKeys: Set<string>): string {
 
 // ─── Targeting Rule Building ─────────────────────────────────────────────────
 
+/**
+ * A flag that cannot be migrated. `unmigratedSavedFilter` marks targeting that
+ * depends on a segment without a saved filter; the migration reports it as a
+ * failure, since the flag needs action before it can be migrated correctly.
+ */
+export interface FlagSkip {
+	flagSkip: string;
+	unmigratedSavedFilter?: true;
+}
+
 export type BuildTargetingRulesResult =
 	| DatadogTargetingRule[]
 	| null
-	| { flagSkip: string };
+	| FlagSkip;
 
 const FAN_OUT_LIMIT = 100;
 
@@ -385,13 +442,14 @@ export function buildTargetingRules(
 	envKey = '',
 	savedFilterLookup: Map<string, string> = new Map(),
 	segmentConstantLookup: Map<string, boolean> = new Map(),
+	unmigratedSegmentReasons: ReadonlyMap<string, string> = new Map(),
 ): BuildTargetingRulesResult {
 	if (clauses.length === 0) return [];
 
 	const inlineConditions: DatadogTargetingRule['conditions'] = [];
 	const andCombineIds: string[] = [];
 	const orCombineGroups: string[][] = [];
-	let deferredFlagSkip: string | undefined;
+	let deferredFlagSkip: FlagSkip | undefined;
 
 	for (const clause of clauses) {
 		if (clause.op === 'segmentMatch') {
@@ -400,9 +458,13 @@ export function buildTargetingRules(
 				envKey,
 				savedFilterLookup,
 				segmentConstantLookup,
+				unmigratedSegmentReasons,
 			);
 			if ('skip' in res) {
-				deferredFlagSkip ??= res.skip;
+				deferredFlagSkip ??= {
+					flagSkip: res.skip,
+					...(res.unmigratedSavedFilter ? { unmigratedSavedFilter: true } : {}),
+				};
 				continue;
 			}
 			if ('match' in res) {
@@ -429,7 +491,7 @@ export function buildTargetingRules(
 		}
 	}
 
-	if (deferredFlagSkip !== undefined) return { flagSkip: deferredFlagSkip };
+	if (deferredFlagSkip !== undefined) return deferredFlagSkip;
 
 	// Fan-out cap: product of all OR-combine group sizes
 	const fanOutSize = orCombineGroups.reduce((prod, g) => prod * g.length, 1);
@@ -499,7 +561,7 @@ function buildVariantWeights(
 
 export type BuildAllocationsResult =
 	| DatadogAllocationForFlagCreation[]
-	| { flagSkip: string };
+	| FlagSkip;
 
 /**
  * Resolve an environment fallthrough that Datadog can represent as its default
@@ -565,6 +627,7 @@ export function buildAllocations(
 	savedFilterLookup: Map<string, string> = new Map(),
 	segmentConstantLookup: Map<string, boolean> = new Map(),
 	defaultVariantKeyPerEnv: ReadonlyMap<string, string> = new Map(),
+	unmigratedSegmentReasons: ReadonlyMap<string, string> = new Map(),
 ): BuildAllocationsResult {
 	const allocations: DatadogAllocationForFlagCreation[] = [];
 
@@ -645,6 +708,7 @@ export function buildAllocations(
 					ldEnvKey,
 					savedFilterLookup,
 					segmentConstantLookup,
+					unmigratedSegmentReasons,
 				);
 
 				if (
@@ -652,6 +716,7 @@ export function buildAllocations(
 					!Array.isArray(targetingRulesResult)
 				) {
 					return {
+						...targetingRulesResult,
 						flagSkip: `${targetingRulesResult.flagSkip} (env: ${ldEnvKey})`,
 					};
 				}

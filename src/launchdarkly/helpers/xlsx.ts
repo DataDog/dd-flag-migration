@@ -196,7 +196,7 @@ export async function exportLDMigrationToXlsx(
 			: 'Flag Migration Report — LaunchDarkly → Datadog',
 		dryRun
 			? `Dry run on ${dateLabel} for project ${projectLabel}. No changes were written to Datadog. 'Would create' and 'Would sync' describe planned changes.`
-			: `Migration completed on ${dateLabel} for project ${projectLabel}. Flags with status 'Created' require a code change: update your flag evaluation calls to reference the Datadog flag key shown in the 'Action Required' column. Flags with status 'Skipped' were not migrated (unsupported operator or archived).`,
+			: `Migration completed on ${dateLabel} for project ${projectLabel}. Flags with status 'Created' require a code change: update your flag evaluation calls to reference the Datadog flag key shown in the 'Action Required' column. Flags with status 'Skipped' were not migrated (unsupported operator, rollout bucketing, or archived). Flags with status 'Failed' were not migrated and need action first; see 'Error / Warning'.`,
 	);
 	addEnvironmentMappingSection(
 		ws,

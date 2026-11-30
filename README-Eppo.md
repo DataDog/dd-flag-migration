@@ -220,6 +220,8 @@ Eppo flags are migrated with Eppo-compatible bucketing, so every subject keeps t
 | Two targeting filters would get the same key | Rename one of the Eppo allocations. Datadog requires targeting filter keys to be unique per org. |
 | A Datadog flag with the same key exists but wasn't migrated from Eppo | Rename or delete the Datadog flag. The tool never overwrites it. |
 | The Eppo flag is linked to a Datadog flag with a different key | The key is part of every Eppo bucketing salt, so the keys must match. |
+| A served targeting filter uses an audience that couldn't be migrated as a saved filter (skipped, failed, or not active) | See the **Saved Filters** tab of the migration report for the reason, fix the audience in Eppo or Datadog, and re-run the migration. Dropping the audience would serve the targeting filter to more subjects. |
+| A served targeting filter excludes an audience (`is not in`) | Datadog saved filters can't be negated. Migrate the flag manually. |
 
 ### Flags that are migrated with adjustments
 

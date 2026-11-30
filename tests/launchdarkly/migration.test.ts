@@ -28,7 +28,9 @@ import {
 import type {
 	LDClause,
 	LDCustomRole,
+	LDEnvironmentConfig,
 	LDFlag,
+	LDRule,
 	LDTeamWithRoles,
 } from '../../src/launchdarkly/types.js';
 
@@ -2551,5 +2553,212 @@ describe('buildFlagTags', () => {
 	it('does not add team tags when no editor teams are provided', () => {
 		const tags = buildFlagTags(['checkout'], 'my-project');
 		expect(tags).toEqual(['checkout', 'project:my-project']);
+	});
+});
+
+// ─── Unmigratable targeting blocks the flag ───────────────────────────────────
+
+function productionFlag(config: Partial<LDEnvironmentConfig>): LDFlag {
+	return makeFlag({
+		key: 'checkout',
+		environments: {
+			production: {
+				on: true,
+				archived: false,
+				targets: [],
+				contextTargets: [],
+				rules: [],
+				fallthrough: { variation: 0 },
+				offVariation: 1,
+				prerequisites: [],
+				_environmentName: 'Production',
+				...config,
+			},
+		},
+	});
+}
+
+function splitRule(overrides: Partial<LDRule> = {}): LDRule {
+	return {
+		_id: 'r1',
+		clauses: [makeClause()],
+		trackEvents: false,
+		rollout: {
+			variations: [
+				{ variation: 0, weight: 50000 },
+				{ variation: 1, weight: 50000 },
+			],
+			bucketBy: 'visitor_id',
+		},
+		...overrides,
+	};
+}
+
+describe('shouldSkipFlag — rollout bucketBy', () => {
+	it('blocks a rule split bucketed by a non-key attribute', () => {
+		const flag = productionFlag({
+			rules: [splitRule({ description: 'Holdout' })],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: true,
+			reason:
+				'Rule "Holdout" in production splits traffic by "visitor_id", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by key in LaunchDarkly, or migrate this flag manually',
+		});
+	});
+
+	it('numbers unnamed rules', () => {
+		const flag = productionFlag({
+			rules: [
+				{ ...splitRule(), rollout: undefined, variation: 0 },
+				splitRule(),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production']).reason).toMatch(
+			/^Rule 2 in production splits traffic by "visitor_id"/,
+		);
+	});
+
+	it('blocks a default rule split bucketed by a non-key attribute', () => {
+		const rollout = splitRule().rollout;
+		const flag = productionFlag({ fallthrough: { rollout } });
+		expect(shouldSkipFlag(flag, ['production']).reason).toMatch(
+			/^The default rule in production splits traffic by "visitor_id"/,
+		);
+	});
+
+	it.each([
+		undefined,
+		'key',
+		'/key',
+	])('migrates splits bucketed by the context key (bucketBy=%s)', (bucketBy) => {
+		const flag = productionFlag({
+			rules: [
+				splitRule({
+					rollout: {
+						variations: [
+							{ variation: 0, weight: 50000 },
+							{ variation: 1, weight: 50000 },
+						],
+						bucketBy,
+					},
+				}),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+	});
+
+	it('migrates a rollout that serves a single variation', () => {
+		const flag = productionFlag({
+			rules: [
+				splitRule({
+					rollout: {
+						variations: [
+							{ variation: 0, weight: 100000 },
+							{ variation: 1, weight: 0 },
+						],
+						bucketBy: 'visitor_id',
+					},
+				}),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+	});
+
+	it('ignores disabled rules and unselected environments', () => {
+		const flag = productionFlag({ rules: [splitRule({ disabled: true })] });
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+		expect(
+			shouldSkipFlag(productionFlag({ rules: [splitRule()] }), ['staging']),
+		).toEqual({ skip: false });
+	});
+
+	it('still checks other rules when the flag has a progressive rollout', () => {
+		const progressive = {
+			controlVariation: 1,
+			endVariation: 0,
+			steps: [
+				{ rolloutWeight: 50000, duration: { quantity: 1, unit: 'hour' } },
+			],
+		};
+		const bucketed = productionFlag({
+			fallthrough: { progressiveRolloutConfig: progressive },
+			rules: [splitRule()],
+		});
+		expect(shouldSkipFlag(bucketed, ['production']).skip).toBe(true);
+
+		const unsupported = productionFlag({
+			fallthrough: { progressiveRolloutConfig: progressive },
+			rules: [
+				{
+					_id: 'r1',
+					clauses: [makeClause({ op: 'before', values: [0] })],
+					trackEvents: false,
+					variation: 0,
+				},
+			],
+		});
+		expect(shouldSkipFlag(unsupported, ['production']).skip).toBe(true);
+	});
+
+	it('reports both a progressive rollout and prerequisites', () => {
+		const flag = productionFlag({
+			fallthrough: {
+				progressiveRolloutConfig: {
+					controlVariation: 1,
+					endVariation: 0,
+					steps: [],
+				},
+			},
+			prerequisites: [{ key: 'parent', variation: 0 }],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: false,
+			hasProgressiveRollout: true,
+			warn: 'Flag has prerequisites which are not enforced in Datadog',
+		});
+	});
+});
+
+describe('buildAllocations — unmigrated segments block the flag', () => {
+	it.each([
+		[true, 'not in segment'],
+		[false, 'segment'],
+	])('blocks a rule using a segment without a saved filter (negate=%s)', (negate, label) => {
+		const flag = productionFlag({
+			rules: [
+				{
+					_id: 'r1',
+					clauses: [
+						makeClause({ op: 'in', attribute: 'country', values: ['US'] }),
+						makeClause({
+							_id: 'c2',
+							op: 'segmentMatch',
+							attribute: 'segmentMatch',
+							values: ['synced-power-users'],
+							negate,
+						}),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+			],
+		});
+		const result = buildAllocations(
+			flag,
+			new Map([['production', ddProd]]),
+			new Map(),
+			new Map(),
+			new Map(),
+			new Map([
+				[
+					`synced-power-users:production:${negate}`,
+					'Big segment (synced from hightouch); LaunchDarkly does not return its members, so it cannot be copied to a saved filter',
+				],
+			]),
+		);
+		expect(result).toEqual({
+			flagSkip: `Rule uses ${label} "synced-power-users", which could not be migrated as a saved filter: Big segment (synced from hightouch); LaunchDarkly does not return its members, so it cannot be copied to a saved filter (env: production)`,
+			unmigratedSavedFilter: true,
+		});
 	});
 });

@@ -772,8 +772,10 @@ describe('skip a flag with segmentMatch operator (no saved filter lookup)', () =
 		expect(result.skipped).toBe(true);
 	});
 
-	it('gives a reason mentioning segment not migrated', () => {
-		expect(result.skipReason).toContain('segment not migrated');
+	it('gives a reason naming the segment that was not migrated', () => {
+		expect(result.skipReason).toBe(
+			'Rule uses segment "segment-premium-users", which could not be migrated as a saved filter (env: production)',
+		);
 	});
 
 	it('does not produce a request', () => {

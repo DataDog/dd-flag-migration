@@ -89,6 +89,8 @@ The available categories are:
 
 Before copying flags, the tool copies the saved filters they reference. A saved filter copied on an earlier run is updated in place, so edits in the source org carry over. A new saved filter is created with migration metadata that points back to its source filter. Saved filters are never deleted from the target org.
 
+A flag that references a saved filter that wasn't copied or updated (skipped, failed, or unreadable in the source org) fails rather than being migrated with wider targeting, and nothing is written for it. The flag's reason names the saved filter and why it wasn't migrated. In non-interactive mode the run exits with code 1.
+
 If the target org already has a saved filter with the same name that this tool didn't copy, you choose how to handle the conflicts:
 
 - **Skip** the conflicting filters.

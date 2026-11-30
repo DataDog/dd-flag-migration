@@ -80,6 +80,7 @@ import {
 	planDatadogVariantSync,
 	remapAllocationVariantKeys,
 	remapDefaultVariantKeys,
+	type UnmigratedSavedFilter,
 	unsupportedTargetingReason,
 } from './helpers/migration.js';
 import {
@@ -786,6 +787,7 @@ async function executeDatadogMigration(
 	let savedFilterIdMap = new Map<string, string>();
 	let savedFilterStats: DatadogSavedFilterMigrationStats | undefined;
 	let savedFilterResults: SavedFilterResult[] | undefined;
+	const unmigratedSavedFilters = new Map<string, UnmigratedSavedFilter>();
 	let phase1Subheader: string | undefined;
 	const refs = discoverSavedFilterRefs(
 		[...details.values()],
@@ -805,6 +807,13 @@ async function executeDatadogMigration(
 			savedFilterIdMap = result.savedFilterIdMap;
 			savedFilterStats = result.stats;
 			savedFilterResults = result.results;
+			for (const filter of result.results) {
+				if (filter.status !== 'skipped' && filter.status !== 'failed') continue;
+				unmigratedSavedFilters.set(filter.sourceId, {
+					name: filter.sourceName,
+					reason: filter.details ?? 'saved filter was not migrated',
+				});
+			}
 			report.dryRunRequests.push(...result.dryRunRequests);
 			const { created, reused, updated, adopted, skipped } = result.stats;
 			const createdVerb = dryRun ? 'would be created' : 'created';
@@ -822,9 +831,16 @@ async function executeDatadogMigration(
 				chalk.yellow(String(skipped)) +
 				chalk.gray(' skipped');
 		} catch (error) {
+			const message = formatAxiosError(error);
+			for (const id of refs) {
+				unmigratedSavedFilters.set(id, {
+					name: id,
+					reason: `saved filter migration failed (${message})`,
+				});
+			}
 			console.log(
 				chalk.yellow(
-					`  Saved filter migration failed (${formatAxiosError(error)}) — flags that reference saved filters will be skipped`,
+					`  Saved filter migration failed (${message}) — flags that reference saved filters will be skipped`,
 				),
 			);
 		}
@@ -970,9 +986,11 @@ async function executeDatadogMigration(
 					detail,
 					envMapping,
 					savedFilterIdMap,
+					unmigratedSavedFilters,
 				);
 				if ('flagSkip' in built) {
-					doSkip(flag.key, built.flagSkip);
+					if (built.unmigratedSavedFilter) doFail(flag.key, built.flagSkip);
+					else doSkip(flag.key, built.flagSkip);
 					continue;
 				}
 				const plan: FlagPlan = {

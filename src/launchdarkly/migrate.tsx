@@ -1171,6 +1171,7 @@ async function executeMigration(
 	// ── Phase 1: Migrate segments as saved filters ─────────────────────────────
 	let savedFilterLookup = new Map<string, string>();
 	let segmentConstantLookup = new Map<string, boolean>();
+	let unmigratedSegmentReasons = new Map<string, string>();
 	let phase1Subheader: string | undefined;
 	let segmentMigrationStats: LDMigrationFile['segmentMigration'];
 	let savedFilterResults: SavedFilterResult[] | undefined;
@@ -1185,6 +1186,7 @@ async function executeMigration(
 			savedFilterLookup = segmentResult.savedFilterLookup;
 			segmentConstantLookup = segmentResult.segmentConstantLookup;
 			savedFilterResults = segmentResult.results;
+			unmigratedSegmentReasons = segmentResult.unmigratedReasons;
 		} catch (err) {
 			console.log(
 				chalk.yellow(
@@ -1220,6 +1222,7 @@ async function executeMigration(
 			segmentConstantLookup = segmentResult.segmentConstantLookup;
 			segmentMigrationStats = segmentResult.stats;
 			savedFilterResults = segmentResult.results;
+			unmigratedSegmentReasons = segmentResult.unmigratedReasons;
 			if (segmentResult.stats.discovered > 0) {
 				const {
 					created: sc,
@@ -1237,11 +1240,16 @@ async function executeMigration(
 					chalk.gray(' skipped as saved filters');
 			}
 		} catch (err) {
-			console.log(
-				chalk.yellow(
-					`  ⚠ Segment migration failed: ${err instanceof Error ? err.message : String(err)}`,
-				),
-			);
+			const message = err instanceof Error ? err.message : String(err);
+			for (const ref of discoverSegmentRefs(detailedFlags, [
+				...envMapping.keys(),
+			])) {
+				unmigratedSegmentReasons.set(
+					`${ref.segmentKey}:${ref.envKey}:${ref.negated}`,
+					`Segment migration failed: ${message}`,
+				);
+			}
+			console.log(chalk.yellow(`  ⚠ Segment migration failed: ${message}`));
 			console.log(
 				chalk.dim('    Flags with segmentMatch clauses will be skipped.'),
 			);
@@ -1553,13 +1561,18 @@ async function executeMigration(
 					savedFilterLookup,
 					segmentConstantLookup,
 					defaultVariantKeyPerEnv,
+					unmigratedSegmentReasons,
 				);
 				if (!Array.isArray(allocationsResult)) {
-					doSkip(
-						flag.key,
-						`Skipped ${chalk.cyan(flag.key)} — ${allocationsResult.flagSkip}`,
-						allocationsResult.flagSkip,
-					);
+					if (allocationsResult.unmigratedSavedFilter) {
+						doFail(flag.key, allocationsResult.flagSkip);
+					} else {
+						doSkip(
+							flag.key,
+							`Skipped ${chalk.cyan(flag.key)} — ${allocationsResult.flagSkip}`,
+							allocationsResult.flagSkip,
+						);
+					}
 					continue;
 				}
 				let allocations = allocationsResult;

@@ -141,7 +141,7 @@ export async function exportMigrationToXlsx(
 		ws,
 		headers.length,
 		'Flag Migration Report — Eppo → Datadog',
-		`Migration completed on ${dateLabel}. Flags with status 'Created' require a code change: update your flag evaluation calls to reference the Datadog flag key shown in the 'Action Required' column. Flags with status 'Skipped' were not migrated (unsupported type or targeting).`,
+		`Migration completed on ${dateLabel}. Flags with status 'Created' require a code change: update your flag evaluation calls to reference the Datadog flag key shown in the 'Action Required' column. Flags with status 'Skipped' were not migrated (unsupported type or targeting). Flags with status 'Failed' were not migrated and need action first; see 'Error / Warning'.`,
 	);
 	addEnvironmentMappingSection(
 		ws,

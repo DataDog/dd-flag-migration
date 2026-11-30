@@ -76,6 +76,8 @@ The `.xlsx` file has a tab for flag results and a **Saved Filters** tab. The Sav
 - **Skipped**: the tool did not write a saved filter. The Details column says why.
 - **Failed**: a request failed. The Details column has the error.
 
+Flags that use a Skipped or Failed saved filter fail migration, because dropping the saved filter would change who the rule targets. Nothing is written for them, their reason in the flag results names the saved filter, and a non-interactive run exits with code 1. The exception is a LaunchDarkly segment that matches no one: it is skipped, but rules that use it are resolved without a saved filter.
+
 The migration record stores the same results in `savedFilters`.
 
 ### Large migrations

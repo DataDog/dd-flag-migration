@@ -675,6 +675,8 @@ export async function fetchSegments(
 				excludedContexts: item.excludedContexts ?? [],
 				rules: item.rules ?? [],
 				deleted: item.deleted ?? false,
+				...(item.unbounded ? { unbounded: true } : {}),
+				...(item._external ? { _external: item._external } : {}),
 				_flags: item._flags ?? [],
 			});
 		}
@@ -719,6 +721,8 @@ export async function fetchSegment(
 			excludedContexts: item.excludedContexts ?? [],
 			rules: item.rules ?? [],
 			deleted: item.deleted ?? false,
+			...(item.unbounded ? { unbounded: true } : {}),
+			...(item._external ? { _external: item._external } : {}),
 			_flags: item._flags ?? [],
 		};
 	} catch (err) {

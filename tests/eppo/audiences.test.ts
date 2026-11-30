@@ -17,7 +17,7 @@ import { ddClient } from '../../src/datadog/api.js';
 import { eppoClient, fetchEppoAudiences } from '../../src/eppo/api.js';
 import { migrateAudiences } from '../../src/eppo/audiences.js';
 import { fingerprintConditions } from '../../src/eppo/helpers/migration.js';
-import type { EppoAudience } from '../../src/eppo/types.js';
+import type { EppoAllocation, EppoAudience } from '../../src/eppo/types.js';
 
 // ─── fingerprintConditions ────────────────────────────────────────────────────
 
@@ -799,5 +799,201 @@ describe('buildTargetingRules with savedFilterLookup', () => {
 
 		const rules = buildTargetingRules(alloc); // no lookups
 		expect(rules).toHaveLength(0);
+	});
+});
+
+// ─── Audience references that cannot be migrated block the flag ───────────────
+
+import { findEppoAudienceBlockers } from '../../src/eppo/helpers/migration.js';
+import { ddProd, makeFlag } from './helpers.js';
+
+describe('findEppoAudienceBlockers', () => {
+	const mapping = new Map([[1, ddProd]]);
+	const flagWith = (overrides: Partial<EppoAllocation>) =>
+		makeFlag({
+			id: 7,
+			key: 'checkout',
+			environments: [
+				{ id: 1, name: 'Production', active: true, is_production: true },
+			],
+			allocations: [
+				makeAllocation({
+					id: 1,
+					name: 'Holdout',
+					environment_id: 1,
+					...overrides,
+				}),
+			],
+		});
+
+	it('allows resolved IS_IN references', () => {
+		const flag = flagWith({ audiences: [{ audience_id: 3, type: 'IS_IN' }] });
+		expect(
+			findEppoAudienceBlockers(flag, mapping, new Map([[3, 'sf-3']])),
+		).toEqual([]);
+	});
+
+	it('blocks IS_NOT_IN references, which Datadog cannot negate', () => {
+		const flag = flagWith({
+			audiences: [{ audience_id: 3, type: 'IS_NOT_IN' }],
+		});
+		expect(
+			findEppoAudienceBlockers(
+				flag,
+				mapping,
+				new Map([[3, 'sf-3']]),
+				new Map([[3, { name: 'Power users', reason: 'unused' }]]),
+			),
+		).toEqual([
+			'Flag "checkout" (Production): targeting filter "Holdout" excludes subjects in audience "Power users", but Datadog saved filters cannot be negated. Migrate this flag manually.',
+		]);
+	});
+
+	it('blocks references to audiences without a saved filter, with the reason', () => {
+		const flag = flagWith({ audiences: [{ audience_id: 3, type: 'IS_IN' }] });
+		expect(
+			findEppoAudienceBlockers(
+				flag,
+				mapping,
+				new Map(),
+				new Map([
+					[
+						3,
+						{
+							name: 'Power users',
+							reason: 'Failed to create saved filter: invalid rule',
+						},
+					],
+				]),
+			),
+		).toEqual([
+			'Flag "checkout" (Production): targeting filter "Holdout" uses audience "Power users", which could not be migrated as a saved filter: Failed to create saved filter: invalid rule.',
+		]);
+		expect(findEppoAudienceBlockers(flag, mapping, new Map())).toEqual([
+			'Flag "checkout" (Production): targeting filter "Holdout" uses audience 3, which could not be migrated as a saved filter: it is not an active Eppo audience.',
+		]);
+	});
+
+	it('blocks every reference when audience migration failed', () => {
+		const flag = flagWith({ audiences: [{ audience_id: 3, type: 'IS_IN' }] });
+		expect(
+			findEppoAudienceBlockers(flag, mapping, undefined, new Map(), 'timeout'),
+		).toEqual([
+			'Flag "checkout" (Production): targeting filter "Holdout" uses audience 3, which could not be migrated as a saved filter: audience migration failed (timeout).',
+		]);
+	});
+
+	it.each([
+		{ enabled: false },
+		{ percent_exposure: 0 },
+	])('ignores targeting filters that serve nobody (%j)', (overrides) => {
+		const flag = flagWith({
+			...overrides,
+			audiences: [{ audience_id: 3, type: 'IS_NOT_IN' }],
+		});
+		expect(findEppoAudienceBlockers(flag, mapping, new Map())).toEqual([]);
+	});
+
+	it('ignores unmapped environments', () => {
+		const flag = flagWith({
+			audiences: [{ audience_id: 3, type: 'IS_NOT_IN' }],
+		});
+		expect(findEppoAudienceBlockers(flag, new Map(), new Map())).toEqual([]);
+	});
+});
+
+describe('migrateAudiences — unusable saved filters', () => {
+	let eppoMock: AxiosMockAdapter;
+	let ddMock: AxiosMockAdapter;
+	const audience: EppoAudience = {
+		id: 42,
+		name: 'US Users',
+		description: '',
+		targeting_rules: [
+			{
+				id: 10,
+				conditions: [
+					{ operator: 'ONE_OF', attribute: 'country', values: ['US'] },
+				],
+			},
+		],
+		is_archived: false,
+	};
+
+	beforeEach(() => {
+		eppoMock = new AxiosMockAdapter(eppoClient as never);
+		ddMock = new AxiosMockAdapter(ddClient as never);
+	});
+
+	afterEach(() => {
+		eppoMock.restore();
+		ddMock.restore();
+	});
+
+	it('stops using an existing saved filter whose update failed', async () => {
+		eppoMock
+			.onGet('https://eppo.cloud/api/v1/audiences')
+			.reply(200, [audience]);
+		ddMock
+			.onGet('https://api.datadoghq.com/api/v2/feature-flags/saved-filters')
+			.reply(200, {
+				data: [
+					{
+						id: 'sf-existing',
+						attributes: {
+							name: audience.name,
+							migration_metadata: { provider: 'eppo', audience_id: 42 },
+						},
+					},
+				],
+				meta: { total: 1 },
+			});
+		ddMock
+			.onPut(
+				'https://api.datadoghq.com/api/v2/feature-flags/saved-filters/sf-existing',
+			)
+			.reply(500, { errors: [{ detail: 'boom' }] });
+
+		const result = await migrateAudiences({
+			eppoApiKey: 'eppo-key',
+			ddApiKey: 'dd-key',
+			ddAppKey: 'dd-app',
+			ddSite: 'datadoghq.com',
+		});
+
+		expect(result.savedFilterLookup.has(42)).toBe(false);
+		expect([...result.fingerprintLookup.values()]).not.toContain('sf-existing');
+		expect(result.unmigrated).toEqual(
+			new Map([
+				[
+					42,
+					{
+						name: 'US Users',
+						reason: 'Failed to update existing saved filter: boom',
+					},
+				],
+			]),
+		);
+	});
+
+	it('records skipped audiences as unmigrated', async () => {
+		eppoMock
+			.onGet('https://eppo.cloud/api/v1/audiences')
+			.reply(200, [{ ...audience, targeting_rules: [] }]);
+		ddMock
+			.onGet('https://api.datadoghq.com/api/v2/feature-flags/saved-filters')
+			.reply(200, { data: [], meta: { total: 0 } });
+
+		const result = await migrateAudiences({
+			eppoApiKey: 'eppo-key',
+			ddApiKey: 'dd-key',
+			ddAppKey: 'dd-app',
+			ddSite: 'datadoghq.com',
+		});
+
+		expect(result.unmigrated.get(42)).toEqual({
+			name: 'US Users',
+			reason: 'Audience has no targeting rules',
+		});
 	});
 });

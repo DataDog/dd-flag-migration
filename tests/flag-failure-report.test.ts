@@ -1141,6 +1141,162 @@ describe('flag-level migration failures', () => {
 		]);
 	});
 
+	it('fails an Eppo flag whose targeting filter uses an audience that was not migrated', async () => {
+		const flag = eppoFlag();
+		flag.allocations?.unshift({
+			id: 999,
+			key: 'holdout',
+			name: 'Holdout',
+			environment_id: 100,
+			type: 'FEATURE_GATE',
+			enabled: true,
+			percent_exposure: 1,
+			is_default: false,
+			variation_weight: [{ id: 4999, variation_id: 10, weight: 100 }],
+			targeting_rules: [],
+			audiences: [{ audience_id: 8, type: 'IS_IN' }],
+		});
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/feature-flags`).reply(200, [flag]);
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/audiences`).reply(200, [
+			{
+				id: 8,
+				name: 'Empty',
+				description: '',
+				targeting_rules: [],
+				is_archived: false,
+			},
+		]);
+		ddMock
+			.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+			.reply(200, { data: [], meta: { total: 0 } });
+		mockDatadogForEppoExistingFlag();
+		ddMock
+			.onGet(`${DD_BASE}/api/v2/feature-flags/dd-flag-1`)
+			.reply(200, ddFlagDetail());
+
+		await runEppoMigration('dd-api-key', 'dd-app-key', DD_SITE, true, {
+			nonInteractive: {
+				envMap: [['Production', 'Production']],
+				flagKeys: [flag.key],
+			},
+			doExport: false,
+		});
+
+		const report = parseLastJsonOutput(stdoutWrites);
+		expect(report.summary).toMatchObject({ errored: 1, created: 0, synced: 0 });
+		expect(report.failures).toEqual([
+			{
+				key: flag.key,
+				error:
+					'Flag "flag-with-bad-variant" (Production): targeting filter "Holdout" uses audience "Empty", which could not be migrated as a saved filter: Audience has no targeting rules.',
+			},
+		]);
+		expect(report.requests).toEqual([]);
+	});
+
+	it.each([
+		[
+			'a big segment',
+			{
+				_id: 'r1',
+				variation: 0,
+				trackEvents: false,
+				clauses: [
+					{
+						_id: 'c1',
+						attribute: 'segmentMatch',
+						op: 'segmentMatch',
+						values: ['synced-power-users'],
+						contextKind: 'user',
+						negate: true,
+					},
+				],
+			},
+			'Rule uses not in segment "synced-power-users", which could not be migrated as a saved filter: Big segment (synced from hightouch); LaunchDarkly does not return its members, so it cannot be copied to a saved filter (env: production)',
+			'failed',
+		],
+		[
+			'a split bucketed by visitor_id',
+			{
+				_id: 'r1',
+				trackEvents: false,
+				clauses: [],
+				rollout: {
+					variations: [
+						{ variation: 0, weight: 50000 },
+						{ variation: 1, weight: 50000 },
+					],
+					bucketBy: 'visitor_id',
+				},
+			},
+			'Rule 1 in production splits traffic by "visitor_id", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by key in LaunchDarkly, or migrate this flag manually',
+			'skipped',
+		],
+	])('does not migrate a LaunchDarkly flag with %s', async (_label, rule, reason, status) => {
+		const flag = ldFlag();
+		const production = flag.environments?.production;
+		if (!production) throw new Error('Test flag is missing production');
+		production.rules = [rule as never];
+		mockLaunchDarklyNewFlag(flag);
+		ldMock
+			.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
+			.reply(200, {
+				items: [
+					{
+						key: 'synced-power-users',
+						name: 'Power users',
+						unbounded: true,
+						_external: 'hightouch',
+					},
+				],
+			});
+		ddMock
+			.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+			.reply(200, { data: [], meta: { total: 0 } });
+
+		await runLaunchDarklyMigration('dd-api-key', 'dd-app-key', DD_SITE, false, {
+			nonInteractive: {
+				projectKey: 'proj',
+				envMap: [['production', 'Production']],
+				flagKeys: [flag.key],
+			},
+			doExport: false,
+		});
+
+		const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+			typeof parseLastJsonOutput
+		> & { skippedFlags?: Array<{ key: string; reason: string }> };
+		if (status === 'failed') {
+			// Saved filter blocks need action, so they fail the run.
+			expect(report.summary).toMatchObject({
+				created: 0,
+				skipped: 0,
+				errored: 1,
+			});
+			expect(report.success).toBe(false);
+			expect(report.failures).toEqual([{ key: flag.key, error: reason }]);
+			expect(process.exitCode).toBe(1);
+		} else {
+			expect(report.summary).toMatchObject({
+				created: 0,
+				skipped: 1,
+				errored: 0,
+			});
+			expect(report.skippedFlags).toEqual([{ key: flag.key, reason }]);
+			expect(process.exitCode).toBeUndefined();
+		}
+		expect(
+			ddMock.history.post.filter(
+				(request) => request.url === `${DD_BASE}/api/v2/feature-flags`,
+			),
+		).toHaveLength(0);
+		expect(
+			ddMock.history.post.filter((request) =>
+				request.url?.endsWith('/saved-filters'),
+			),
+		).toHaveLength(0);
+	});
+
 	it('records an Eppo disable approval request without counting the environment as disabled', async () => {
 		mockEppoSourceData();
 		mockDatadogForEppoExistingFlag();

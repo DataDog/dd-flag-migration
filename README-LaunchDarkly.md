@@ -20,6 +20,7 @@ Credentials are read from environment variables, and each section below lists th
   - [Mobile context kinds](#mobile-context-kinds)
 - [Unsupported features](#unsupported-features)
   - [Flags that are skipped](#flags-that-are-skipped)
+  - [Flags that fail migration](#flags-that-fail-migration)
   - [Flags that are migrated with adjustments](#flags-that-are-migrated-with-adjustments)
   - [Features with limited evaluation support](#features-with-limited-evaluation-support)
 - [How it works](#how-it-works)
@@ -246,6 +247,19 @@ Some LaunchDarkly features have no direct equivalent in Datadog. The tool handle
 |---|---|
 | Date targeting (`before` / `after` operators) | Date-based targeting conditions have no equivalent in Datadog targeting filters. Flags that use these operators are skipped. |
 | Archived flags | Archived flags are excluded from the migration entirely. |
+| Percentage rollouts bucketed by an attribute other than the context key (`bucketBy`) | Datadog buckets subjects by their targeting key, so subjects would get different variations. Flags with such a split in a migrated environment are skipped. Rollouts that serve a single variation are not affected. |
+
+### Flags that fail migration
+
+A flag fails with a reason, and nothing is written for it, when its targeting depends on a segment that couldn't be migrated as a saved filter. Dropping the condition would widen the rule (`is in`) or invert it (`is not in`). The flag's reason names the segment, and the **Saved Filters** tab of the migration report explains why it wasn't migrated. In non-interactive mode the run exits with code 1.
+
+| Case | How to fix it |
+|---|---|
+| Big segments: synced segments (such as Hightouch segments) and list segments over 15,000 entries | LaunchDarkly does not return their members, so they can't be copied. Replace the segment with targeting rules, or migrate the flag manually. |
+| Deleted or missing segments | Remove the reference from the flag in LaunchDarkly. |
+| Segments that use multi-context membership or nested segments, or whose `is not in` form would need too many targeting rules | Simplify the segment in LaunchDarkly, or migrate the flag manually. |
+| Saved filter name conflicts that were skipped | Re-run and choose to add a prefix. |
+| The saved filter couldn't be created or updated | Fix the error shown on the **Saved Filters** tab and re-run the migration. |
 
 ### Flags that are migrated with adjustments
 
@@ -286,4 +300,4 @@ For each selected flag, the tool:
 - Updates existing Datadog flags with the LaunchDarkly display name and replaces their targeting in mapped environments where the source flag is enabled
 - Enables the flag in Datadog environments where it was enabled (`on: true`) in LaunchDarkly
 
-Archived flags and flags using unsupported operators (`before`, `after`) are skipped automatically. Individual segment rules that use unsupported features (multi-context membership, nested `segmentMatch`, or negation explosions) are skipped with a warning; the flags that reference them are still migrated with their other targeting rules intact.
+Archived flags, flags using unsupported operators (`before`, `after`), and flags with rollouts bucketed by an attribute other than the context key are skipped automatically, with a reason in the migration results. Flags with rules that use a segment that couldn't be migrated as a saved filter [fail](#flags-that-fail-migration). Segments that match no one (no rules and no included targets) are not copied; the rules that use them are resolved as never matching (`is in`) or always matching (`is not in`).

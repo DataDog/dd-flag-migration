@@ -13,7 +13,11 @@ import type {
 } from '../datadog/types.js';
 import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import { fetchEppoAudiences } from './api.js';
-import { fingerprintConditions, mapOperator } from './helpers/migration.js';
+import {
+	fingerprintConditions,
+	mapOperator,
+	type UnmigratedAudience,
+} from './helpers/migration.js';
 import type { EppoAudience } from './types.js';
 
 // ─── Rule Building ────────────────────────────────────────────────────────────
@@ -81,6 +85,8 @@ export interface AudienceMigrationResult {
 	stats: AudienceMigrationStats;
 	/** One entry per active Eppo audience, for the migration report. */
 	results: SavedFilterResult[];
+	/** Audiences without a usable saved filter; flags using them are blocked. */
+	unmigrated: Map<number, UnmigratedAudience>;
 	/**
 	 * Recorded requests when dryRun is true — empty otherwise. Caller merges
 	 * these into the migration's overall dry-run output.
@@ -131,6 +137,7 @@ export async function migrateAudiences(params: {
 			fingerprintLookup,
 			stats,
 			results,
+			unmigrated: new Map(),
 			dryRunRequests,
 		};
 	}
@@ -292,6 +299,13 @@ export async function migrateAudiences(params: {
 				savedFilterSpinner.warn(
 					`Failed to update saved filter for "${audience.name}": ${error}`,
 				);
+				// The saved filter keeps stale targeting, so flags must not
+				// reference it: audience references are blocked and fingerprint
+				// matches fall back to the inline conditions.
+				savedFilterLookup.delete(audience.id);
+				for (const [fp, id] of fingerprintLookup) {
+					if (id === existingSavedFilterId) fingerprintLookup.delete(fp);
+				}
 				stats.failures.push({
 					audienceId: audience.id,
 					name: audience.name,
@@ -391,11 +405,21 @@ export async function migrateAudiences(params: {
 		}
 	}
 
+	const unmigrated = new Map<number, UnmigratedAudience>();
+	for (const result of results) {
+		if (result.status !== 'skipped' && result.status !== 'failed') continue;
+		unmigrated.set(Number(result.sourceId), {
+			name: result.sourceName,
+			reason: result.details ?? 'saved filter was not migrated',
+		});
+	}
+
 	return {
 		savedFilterLookup,
 		fingerprintLookup,
 		stats,
 		results,
+		unmigrated,
 		dryRunRequests,
 	};
 }

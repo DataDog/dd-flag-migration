@@ -412,16 +412,28 @@ function conditionValues(value: unknown): string[] {
 	return [String(value)];
 }
 
+/** Why a source saved filter has no target saved filter. */
+export interface UnmigratedSavedFilter {
+	name: string;
+	reason: string;
+}
+
+/**
+ * `unmigratedSavedFilter` marks targeting that references a saved filter that
+ * was not copied; the migration reports it as a failure, since the flag needs
+ * action before it can be migrated correctly.
+ */
 export type DatadogAllocationBuildResult =
 	| { allocations: DatadogAllocationForFlagCreation[] }
-	| { flagSkip: string };
+	| { flagSkip: string; unmigratedSavedFilter?: true };
 
 /**
  * Translate source-org targeting filters into target-org requests.
  *
  * - Variant UUIDs become variant keys (keys are identical in both orgs).
  * - Saved filter UUIDs are remapped through `savedFilterIdMap`; an unmapped
- *   reference skips the flag rather than silently widening targeting.
+ *   reference blocks the flag rather than silently widening targeting, with the
+ *   reason from `unmigratedSavedFilters` (keyed by source UUID) when known.
  * - Targeting filter keys are unique per org, so when one source environment
  *   fans out to several target environments each copy gets an environment
  *   suffix. One-to-one mappings keep the source key.
@@ -430,6 +442,10 @@ export function buildDatadogAllocations(
 	detail: DatadogStatusFlagDetail,
 	envMapping: EnvironmentMappingInput<string>,
 	savedFilterIdMap: ReadonlyMap<string, string> = new Map(),
+	unmigratedSavedFilters: ReadonlyMap<
+		string,
+		UnmigratedSavedFilter
+	> = new Map(),
 ): DatadogAllocationBuildResult {
 	const variantKeysById = new Map(
 		detail.variants.map((variant) => [variant.id, variant.key]),
@@ -450,8 +466,19 @@ export function buildDatadogAllocations(
 						if (condition.saved_filter_id) {
 							const targetId = savedFilterIdMap.get(condition.saved_filter_id);
 							if (targetId === undefined) {
+								const issue = unmigratedSavedFilters.get(
+									condition.saved_filter_id,
+								);
+								const id = condition.saved_filter_id;
+								const label =
+									issue && issue.name !== id
+										? `Saved filter "${issue.name}" (${id})`
+										: `Saved filter ${id}`;
 								return {
-									flagSkip: `Saved filter ${condition.saved_filter_id} could not be migrated`,
+									flagSkip: issue
+										? `${label} could not be migrated: ${issue.reason}`
+										: `${label} could not be migrated`,
+									unmigratedSavedFilter: true,
 								};
 							}
 							conditions.push({ saved_filter_id: targetId });

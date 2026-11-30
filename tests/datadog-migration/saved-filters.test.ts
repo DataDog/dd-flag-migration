@@ -413,7 +413,7 @@ describe('migrateDatadogSavedFilters', () => {
 		expect(result.savedFilterIdMap.has('source-conflict')).toBe(false);
 	});
 
-	it('skips dependent flags when a reused filter update is denied', async () => {
+	it('blocks dependent flags when a reused filter update is denied', async () => {
 		mock.onPut(`${TARGET_LIST}/target-existing`).reply(403, {
 			errors: ['permission denied'],
 		});
@@ -470,6 +470,7 @@ describe('migrateDatadogSavedFilters', () => {
 			),
 		).toEqual({
 			flagSkip: 'Saved filter source-existing could not be migrated',
+			unmigratedSavedFilter: true,
 		});
 	});
 
