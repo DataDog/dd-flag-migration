@@ -217,7 +217,7 @@ Eppo flags are migrated with Eppo-compatible bucketing, so every subject keeps t
 | A flag migrated before Eppo-compatible bucketing has no default, a targeted default, or a default below 100% exposure in Eppo's production environment (mapped or not, active or not) or in another active environment | Set a default variation in Eppo. These flags keep Datadog bucketing, which requires a default variant. |
 | A split's active variations all have zero weight | Give one variation a weight in Eppo. |
 | Eppo returns no variation weight IDs for a split | Use an Eppo API version that returns them; they set the split order. |
-| Two targeting filters would get the same key | Rename one of the Eppo allocations. Datadog requires targeting filter keys to be unique per org. |
+| Two targeting filters would get the same key | Rename one of the targeting filters (called allocations in Eppo). Datadog requires targeting filter keys to be unique per org. |
 | A Datadog flag with the same key exists but wasn't migrated from Eppo | Rename or delete the Datadog flag. The tool never overwrites it. |
 | The Eppo flag is linked to a Datadog flag with a different key | The key is part of every Eppo bucketing salt, so the keys must match. |
 | A served targeting filter uses an audience that couldn't be migrated as a saved filter (skipped, failed, or not active) | See the **Saved Filters** tab of the migration report for the reason, fix the audience in Eppo or Datadog, and re-run the migration. Dropping the audience would serve the targeting filter to more subjects. |
@@ -240,7 +240,7 @@ Targeting filters that are disabled or serve only deactivated variations are not
 For each selected flag, the tool:
 
 - Reads the flag's variations, targeting filters, and targeting rules from Eppo, skipping disabled targeting filters and deactivated variations
-- Creates an equivalent flag in Datadog via the Feature Flags API with Eppo-compatible bucketing: Eppo's raw weights, allocation and variation weight IDs, and a default variant are sent so Datadog assigns subjects exactly as Eppo does. Partial exposure becomes a rollout that starts immediately
+- Creates an equivalent flag in Datadog via the Feature Flags API with Eppo-compatible bucketing: Eppo's raw weights, targeting filter and variation weight IDs, and Eppo's default variant (if it has one) are sent so Datadog assigns subjects exactly as Eppo does. Partial exposure becomes a rollout that starts immediately
 - Sets each environment's default variant before enabling any environment
 - Synchronizes the Eppo display name when re-migrating an existing Datadog flag, and the targeting of every mapped environment, including disabled ones
 - Enables the flag in the Datadog environments that correspond to active Eppo environments
