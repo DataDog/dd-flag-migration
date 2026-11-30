@@ -63,6 +63,7 @@ import {
 	migrationFilename,
 } from '../helpers/migration-files.js';
 import { writeJsonOutput } from '../helpers/output.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import {
 	computeTargetTags,
 	resolveMigrationTargetTags,
@@ -78,6 +79,7 @@ import {
 	buildEppoFlagTags,
 	buildVariants,
 	classifyExistingFlag,
+	findEppoAudienceBlockers,
 	findEppoMigrationBlockers,
 	getEnvsToDisable,
 	getEnvsToEnable,
@@ -86,6 +88,8 @@ import {
 	mapVariationType,
 	matchDatadogTeamHandle,
 	toCreateFlagVariants,
+	type UnmigratedAudience,
+	unreportedAudienceResults,
 } from './helpers/migration.js';
 import type {
 	DryRunFile,
@@ -701,6 +705,9 @@ async function confirmMigration(
 	// ── Phase 1: Audience migration ──────────────────────────────────────────
 	let fingerprintLookup: Map<string, string> | undefined;
 	let savedFilterLookup: Map<number, string> | undefined;
+	let savedFilterResults: SavedFilterResult[] | undefined;
+	let unmigratedAudiences = new Map<number, UnmigratedAudience>();
+	let audienceMigrationError: string | undefined;
 	let phase1Subheader: string | undefined;
 	try {
 		console.log(
@@ -716,6 +723,8 @@ async function confirmMigration(
 		});
 		fingerprintLookup = audienceResult.fingerprintLookup;
 		savedFilterLookup = audienceResult.savedFilterLookup;
+		savedFilterResults = audienceResult.results;
+		unmigratedAudiences = audienceResult.unmigrated;
 		dryRunRequests.push(...audienceResult.dryRunRequests);
 		if (audienceResult.stats.discovered > 0) {
 			const {
@@ -746,13 +755,21 @@ async function confirmMigration(
 			? ((err.response?.data as { message?: string } | undefined)?.message ??
 				err.message)
 			: String(err);
+		audienceMigrationError = msg;
 		console.log(
 			chalk.yellow(
-				`  Audience migration failed (${msg}) — flags will use inline targeting conditions`,
+				`  Audience migration failed (${msg}) — flags will use inline targeting conditions; flags fail when targeting the migration writes references an audience`,
 			),
 		);
 		console.log();
 	}
+	const unreportedAudiences = unreportedAudienceResults(
+		flags,
+		envMapping,
+		savedFilterResults ?? [],
+		audienceMigrationError,
+	);
+	savedFilterResults = [...(savedFilterResults ?? []), ...unreportedAudiences];
 
 	// ── Phase 2: Flag migration ───────────────────────────────────────────────
 	let created = 0,
@@ -825,6 +842,7 @@ async function confirmMigration(
 				skippedFlags: skippedFlags.length > 0 ? skippedFlags : undefined,
 				restoredKeys: restoredKeys.length > 0 ? restoredKeys : undefined,
 				replacedKeys: replacedKeys.length > 0 ? replacedKeys : undefined,
+				savedFilters: savedFilterResults,
 				flags,
 				environmentMapping,
 			};
@@ -906,11 +924,33 @@ async function confirmMigration(
 					continue;
 				}
 				if ((flag.allocations ?? []).some((a) => a.type === 'SWITCHBACK')) {
-					doSkip(
-						flag.key,
-						`Skipped ${chalk.cyan(flag.key)} — SWITCHBACK targeting not supported`,
-						'SWITCHBACK targeting not supported',
+					// A saved filter failure takes precedence over unsupported
+					// targeting, so the run reports it and exits non-zero. SWITCHBACK
+					// targeting filters are never migrated, so they don't count.
+					const audienceBlockers = findEppoAudienceBlockers(
+						{
+							...flag,
+							allocations: (flag.allocations ?? []).filter(
+								(a) => a.type !== 'SWITCHBACK',
+							),
+						},
+						envMapping,
+						savedFilterLookup,
+						unmigratedAudiences,
+						audienceMigrationError,
 					);
+					if (audienceBlockers.length > 0) {
+						doFail(
+							flag.key,
+							`${audienceBlockers.join(' ')} Also skipped otherwise: SWITCHBACK targeting not supported`,
+						);
+					} else {
+						doSkip(
+							flag.key,
+							`Skipped ${chalk.cyan(flag.key)} — SWITCHBACK targeting not supported`,
+							'SWITCHBACK targeting not supported',
+						);
+					}
 					continue;
 				}
 				const isJsonFlag = flag.variation_type === 'JSON';
@@ -1015,12 +1055,21 @@ async function confirmMigration(
 				);
 				// New flags and re-migrations, legacy ones included, fail on the same
 				// conditions.
-				const blockers = findEppoMigrationBlockers(
-					flag,
-					envMapping,
-					allocations,
-					bucketingMode,
-				);
+				const blockers = [
+					...findEppoMigrationBlockers(
+						flag,
+						envMapping,
+						allocations,
+						bucketingMode,
+					),
+					...findEppoAudienceBlockers(
+						flag,
+						envMapping,
+						savedFilterLookup,
+						unmigratedAudiences,
+						audienceMigrationError,
+					),
+				];
 				if (blockers.length > 0) {
 					doFail(flag.key, blockers.join(' '));
 					continue;
@@ -1883,6 +1932,7 @@ async function confirmMigration(
 				legacyBucketingKeys.length > 0 ? legacyBucketingKeys : undefined,
 			restoredKeys: restoredKeys.length > 0 ? restoredKeys : undefined,
 			replacedKeys: replacedKeys.length > 0 ? replacedKeys : undefined,
+			savedFilters: savedFilterResults,
 			flags,
 			environmentMapping,
 			requests: dryRunRequests,
@@ -1921,6 +1971,7 @@ async function confirmMigration(
 				legacyBucketingKeys.length > 0 ? legacyBucketingKeys : undefined,
 			restoredKeys: restoredKeys.length > 0 ? restoredKeys : undefined,
 			replacedKeys: replacedKeys.length > 0 ? replacedKeys : undefined,
+			savedFilters: savedFilterResults,
 			flags,
 			environmentMapping,
 		};

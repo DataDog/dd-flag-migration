@@ -2,6 +2,10 @@ import path from 'node:path';
 import chalk from 'chalk';
 import ExcelJS from 'exceljs';
 import {
+	addSavedFiltersSheet,
+	formatSavedFilterCounts,
+} from '../helpers/saved-filter-report.js';
+import {
 	ARGB,
 	addHeaderRow,
 	addSheetHeader,
@@ -109,6 +113,11 @@ export async function exportDatadogMigrationToXlsx(
 	sheet.getColumn(3).width = 36;
 	sheet.getColumn(4).width = 80;
 
+	addSavedFiltersSheet(workbook, migration.savedFilters, {
+		sourceLabel: 'Source Saved Filter',
+		title: 'Saved Filter Migration Report — Datadog → Datadog',
+	});
+
 	const timestamp = migration.migratedAt.replace(/[:.]/g, '-');
 	const filepath = path.join(
 		directory,
@@ -118,5 +127,7 @@ export async function exportDatadogMigrationToXlsx(
 	console.log(
 		chalk.green(`\n  Exported ${rows.length} flag(s) to ${filepath}`),
 	);
+	const savedFilterCounts = formatSavedFilterCounts(migration.savedFilters);
+	if (savedFilterCounts) console.log(chalk.gray(`  ${savedFilterCounts}`));
 	return filepath;
 }

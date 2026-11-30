@@ -1,3 +1,5 @@
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
+
 // ─── LaunchDarkly Environment Type ──────────────────────────────────────────
 
 export interface LDEnvironment {
@@ -29,6 +31,8 @@ export interface LDClause {
 export interface LDRollout {
 	variations: Array<{ variation: number; weight: number }>;
 	contextKind?: string;
+	/** Attribute LaunchDarkly buckets the rollout by. Omitted means the context key. */
+	bucketBy?: string;
 }
 
 export interface LDProgressiveRolloutConfig {
@@ -163,6 +167,13 @@ export interface LDSegment {
 	excludedContexts: LDSegmentContext[];
 	rules: LDRule[];
 	deleted: boolean;
+	/**
+	 * Big segment: list-based or synced from an external store.
+	 * LaunchDarkly's segment endpoints do not return its membership.
+	 */
+	unbounded?: boolean;
+	/** External store backing a synced segment, such as "hightouch". */
+	_external?: string;
 	_flags: Array<{ key: string; name: string }>;
 }
 
@@ -200,6 +211,8 @@ export interface LDMigrationFile {
 		skipped: number;
 		failures: Array<{ segmentKey: string; envKey: string; error: string }>;
 	};
+	/** Per-saved-filter outcomes, reported on the "Saved Filters" sheet. */
+	savedFilters?: SavedFilterResult[];
 	flags: LDFlag[];
 	environmentMapping: Array<{
 		sourceEnvId: string;

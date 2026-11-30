@@ -413,7 +413,7 @@ describe('migrateDatadogSavedFilters', () => {
 		expect(result.savedFilterIdMap.has('source-conflict')).toBe(false);
 	});
 
-	it('skips dependent flags when a reused filter update is denied', async () => {
+	it('blocks dependent flags when a reused filter update is denied', async () => {
 		mock.onPut(`${TARGET_LIST}/target-existing`).reply(403, {
 			errors: ['permission denied'],
 		});
@@ -470,6 +470,7 @@ describe('migrateDatadogSavedFilters', () => {
 			),
 		).toEqual({
 			flagSkip: 'Saved filter source-existing could not be migrated',
+			unmigratedSavedFilter: true,
 		});
 	});
 
@@ -498,6 +499,91 @@ describe('migrateDatadogSavedFilters', () => {
 		expect(result.stats).toMatchObject({ updated: 0, skipped: 1 });
 		expect(mock.history.put).toHaveLength(0);
 		expect(result.dryRunRequests).toHaveLength(0);
+	});
+
+	it('reports each source saved filter as created, reused, skipped, or failed', async () => {
+		mock.onGet(`${SOURCE_LIST}/source-missing`).reply(404, {
+			errors: ['not found'],
+		});
+		mock.onPost(TARGET_LIST).reply((config) => {
+			const { name } = JSON.parse(config.data).data.attributes;
+			return name === 'Archived filter'
+				? [400, { errors: ['invalid rule'] }]
+				: [201, { data: { id: 'target-created' } }];
+		});
+		mock.onPut(`${TARGET_LIST}/target-existing`).reply(200, {});
+
+		const { results } = await migrateDatadogSavedFilters({
+			pair,
+			refs: [...refs, 'source-missing'],
+			dryRun: false,
+			nonInteractive: true,
+		});
+
+		expect(results).toEqual([
+			{
+				status: 'failed',
+				sourceId: 'source-missing',
+				sourceName: 'source-missing',
+				details: expect.stringContaining(
+					'Could not read the source saved filter',
+				),
+			},
+			{
+				status: 'created',
+				sourceId: 'source-new',
+				sourceName: 'Beta users',
+				datadogName: 'Beta users',
+				datadogId: 'target-created',
+			},
+			{
+				status: 'skipped',
+				sourceId: 'source-conflict',
+				sourceName: 'Shared name',
+				details:
+					'Name conflicts with an existing saved filter in the target org',
+			},
+			{
+				status: 'failed',
+				sourceId: 'source-archived',
+				sourceName: 'Archived filter',
+				datadogName: 'Archived filter',
+				details: expect.stringContaining('Failed to create saved filter'),
+			},
+			{
+				status: 'reused',
+				sourceId: 'source-existing',
+				sourceName: 'Internal users',
+				datadogName: 'Internal users',
+				datadogId: 'target-existing',
+				details:
+					'Existing saved filter updated to match the source saved filter',
+			},
+		]);
+	});
+
+	it('reports a denied update of a reused saved filter as failed', async () => {
+		mock.onPut(`${TARGET_LIST}/target-existing`).reply(403, {
+			errors: ['permission denied'],
+		});
+
+		const { results } = await migrateDatadogSavedFilters({
+			pair,
+			refs: ['source-existing'],
+			dryRun: false,
+			nonInteractive: true,
+		});
+
+		expect(results).toEqual([
+			expect.objectContaining({
+				status: 'failed',
+				sourceId: 'source-existing',
+				datadogId: 'target-existing',
+				details: expect.stringContaining(
+					'Failed to update existing saved filter',
+				),
+			}),
+		]);
 	});
 
 	it('returns an empty result when no filters are referenced', async () => {

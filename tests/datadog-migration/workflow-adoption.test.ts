@@ -213,23 +213,33 @@ describe('saved filter adoption before flag migration', () => {
 		{ cause: 'missing-filter', dryRun: false },
 		{ cause: 'missing-filter', dryRun: true },
 		{ cause: 'filter-write-failure', dryRun: false },
-	] as const)("does not overwrite a selected flag's filter before it is skipped: %j", async ({
+	] as const)("does not overwrite a selected flag's filter before it is skipped or fails: %j", async ({
 		cause,
 		dryRun,
 	}) => {
 		inventory(cause);
 		answers.push('migrate', 'adopt', 'safe-prefix');
 
-		await runDatadogMigration(pair, dryRun, { tagMode: 'replace' });
+		// A failed flag saves the migration record; skip the export prompt.
+		await runDatadogMigration(pair, dryRun, {
+			tagMode: 'replace',
+			doExport: false,
+		});
 
 		expect(prompts).toContain('Which saved filters should be adopted?');
 		expect(answers).toHaveLength(0);
 		expect(outcomes).toHaveLength(1);
-		expect(outcomes[0].status).toBe('skipped');
+		expect(outcomes[0].status).toBe(
+			cause === 'experiment' ? 'skipped' : 'failed',
+		);
 		expect(outcomes[0].message).toContain(
-			cause === 'experiment'
-				? 'experiment'
-				: 'source-unavailable could not be migrated',
+			{
+				experiment: 'experiment',
+				'missing-filter':
+					'Saved filter source-unavailable could not be migrated: Could not read the source saved filter',
+				'filter-write-failure':
+					'Saved filter "Unavailable" (source-unavailable) could not be migrated: Failed to create saved filter',
+			}[cause],
 		);
 		expect(mock.history.put).toHaveLength(0);
 		if (dryRun) {

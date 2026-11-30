@@ -207,6 +207,7 @@ Some Eppo features have no direct equivalent in Datadog. The tool handles each c
 | Feature | Reason |
 |---|---|
 | `BANDIT` and `LAYER` flag types | These flag types are not yet supported and are skipped. |
+| `SWITCHBACK` targeting filters | Switchback targeting has no equivalent in Datadog. Flags with a `SWITCHBACK` targeting filter are skipped, unless another targeting filter the migration would write has an audience failure, including an excluded (`is not in`) audience; then the flag [fails](#flags-that-fail-migration). |
 
 ### Flags that fail migration
 
@@ -217,9 +218,13 @@ Eppo flags are migrated with Eppo-compatible bucketing, so every subject keeps t
 | A flag migrated before Eppo-compatible bucketing has no default, a targeted default, or a default below 100% exposure in Eppo's production environment (mapped or not, active or not) or in another active environment | Set a default variation in Eppo. These flags keep Datadog bucketing, which requires a default variant. |
 | A split's active variations all have zero weight | Give one variation a weight in Eppo. |
 | Eppo returns no variation weight IDs for a split | Use an Eppo API version that returns them; they set the split order. |
-| Two targeting filters would get the same key | Rename one of the Eppo allocations. Datadog requires targeting filter keys to be unique per org. |
+| Two targeting filters would get the same key | Change the key of one of the Eppo targeting filters. Datadog requires targeting filter keys to be unique per org. |
 | A Datadog flag with the same key exists but wasn't migrated from Eppo | Rename or delete the Datadog flag. The tool never overwrites it. |
 | The Eppo flag is linked to a Datadog flag with a different key | The key is part of every Eppo bucketing salt, so the keys must match. |
+| A targeting filter the migration would write uses an audience that couldn't be migrated as a saved filter (skipped, failed, or not active) | See the **Saved Filters** tab of the migration report for the reason, fix the audience in Eppo or Datadog, and re-run the migration. Dropping the audience would serve the targeting filter to more subjects. |
+| A targeting filter the migration would write excludes an audience (`is not in`) | Datadog saved filters can't be negated. Migrate the flag manually. |
+
+Targeting filters that are disabled, have zero exposure, or serve only deactivated variations are not migrated, so their audiences don't fail the flag. Audiences are checked in every mapped environment, including inactive ones, because the targeting of every mapped environment is rewritten. In non-interactive mode, a run with a failed flag exits with code 1. An audience failure takes precedence over [SWITCHBACK targeting](#flags-that-are-skipped): a flag that would otherwise be skipped for it fails, its reason names the audience and the SWITCHBACK targeting, and a non-interactive run exits with code 1. This includes an excluded (`is not in`) audience, even one that was migrated, because Datadog saved filters can't be negated. Audiences used only by SWITCHBACK targeting filters don't count, since those targeting filters are never migrated. Bandit and layer flags, which the tool can't migrate at all, are still skipped.
 
 ### Flags that are migrated with adjustments
 
@@ -236,8 +241,8 @@ Eppo flags are migrated with Eppo-compatible bucketing, so every subject keeps t
 For each selected flag, the tool:
 
 - Reads the flag's variations, targeting filters, and targeting rules from Eppo, skipping disabled targeting filters and deactivated variations
-- Creates an equivalent flag in Datadog via the Feature Flags API with Eppo-compatible bucketing: Eppo's raw weights, allocation and variation weight IDs, and a default variant are sent so Datadog assigns subjects exactly as Eppo does. Partial exposure becomes a rollout that starts immediately
-- Sets each environment's default variant before enabling any environment
+- Creates an equivalent flag in Datadog via the Feature Flags API with Eppo-compatible bucketing: Eppo's raw weights, and targeting filter and variation weight IDs are sent so Datadog assigns subjects exactly as Eppo does. Partial exposure becomes a rollout that starts immediately
+- Sets each environment's default variant where Eppo has one, before enabling any environment
 - Synchronizes the Eppo display name when re-migrating an existing Datadog flag, and the targeting of every mapped environment, including disabled ones
 - Enables the flag in the Datadog environments that correspond to active Eppo environments
 

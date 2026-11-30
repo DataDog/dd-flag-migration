@@ -2,6 +2,10 @@ import path from 'node:path';
 import chalk from 'chalk';
 import ExcelJS from 'exceljs';
 import {
+	addSavedFiltersSheet,
+	formatSavedFilterCounts,
+} from '../../helpers/saved-filter-report.js';
+import {
 	ARGB,
 	addEnvironmentMappingSection,
 	addHeaderRow,
@@ -192,7 +196,7 @@ export async function exportLDMigrationToXlsx(
 			: 'Flag Migration Report — LaunchDarkly → Datadog',
 		dryRun
 			? `Dry run on ${dateLabel} for project ${projectLabel}. No changes were written to Datadog. 'Would create' and 'Would sync' describe planned changes.`
-			: `Migration completed on ${dateLabel} for project ${projectLabel}. Flags with status 'Created' require a code change: update your flag evaluation calls to reference the Datadog flag key shown in the 'Action Required' column. Flags with status 'Skipped' were not migrated (unsupported operator or archived).`,
+			: `Migration completed on ${dateLabel} for project ${projectLabel}. Flags with status 'Created' require a code change: update your flag evaluation calls to reference the Datadog flag key shown in the 'Action Required' column. Flags with status 'Skipped' were not migrated (unsupported operator, rollout bucketing, or archived). Flags with status 'Failed' were not migrated and need action first; see 'Error / Warning'.`,
 	);
 	addEnvironmentMappingSection(
 		ws,
@@ -235,6 +239,15 @@ export async function exportLDMigrationToXlsx(
 		colorRow(dataRow, rowColor);
 	}
 
+	addSavedFiltersSheet(workbook, migration.savedFilters, {
+		sourceLabel: 'LD Segment',
+		title: dryRun
+			? 'Dry Run Saved Filter Report — LaunchDarkly Segments → Datadog'
+			: 'Saved Filter Migration Report — LaunchDarkly Segments → Datadog',
+		perEnvironment: true,
+		dryRun,
+	});
+
 	const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
 	const filename = `migration-${dryRun ? 'dry-run-' : ''}export-${timestamp}.xlsx`;
 	const filepath = path.join(process.cwd(), filename);
@@ -255,5 +268,10 @@ export async function exportLDMigrationToXlsx(
 			`  ${rows.length} flag${rows.length === 1 ? '' : 's'} exported (${counts.created} ${dryRun ? 'would create' : 'created'}, ${counts.synced} ${dryRun ? 'would sync' : 'synced'}, ${counts.failed} failed, ${counts.skipped} skipped)`,
 		),
 	);
+	const savedFilterCounts = formatSavedFilterCounts(
+		migration.savedFilters,
+		dryRun,
+	);
+	if (savedFilterCounts) console.log(chalk.gray(`  ${savedFilterCounts}`));
 	console.log();
 }

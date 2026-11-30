@@ -20,6 +20,7 @@ Credentials are read from environment variables, and each section below lists th
   - [Mobile context kinds](#mobile-context-kinds)
 - [Unsupported features](#unsupported-features)
   - [Flags that are skipped](#flags-that-are-skipped)
+  - [Flags that fail migration](#flags-that-fail-migration)
   - [Flags that are migrated with adjustments](#flags-that-are-migrated-with-adjustments)
   - [Features with limited evaluation support](#features-with-limited-evaluation-support)
 - [How it works](#how-it-works)
@@ -40,7 +41,7 @@ When migrating from LaunchDarkly, the [general migration workflow](README.md#ste
 4. **Select flags** — existing Datadog flags are marked with a checkmark. Selected flags are updated from LaunchDarkly, including their targeting in mapped environments where the source flag is enabled
 5. **Choose a distribution channel** — keep each flag's current channel automatically, or explicitly use Client, Server, or All for every selected flag
 
-The tool translates LaunchDarkly targeting rules, individual user targets, percentage rollouts, and fallthrough variations into equivalent Datadog targeting filters. Before migrating flags, the tool runs a segment migration phase that converts referenced LaunchDarkly segments into Datadog saved filters and substitutes them into targeting rules. Flags that use unsupported operators (`before`, `after`) are automatically skipped with an explanation. Flags with prerequisites are migrated with a warning, since Datadog does not enforce prerequisites.
+The tool translates LaunchDarkly targeting rules, individual user targets, percentage rollouts, and fallthrough variations into equivalent Datadog targeting filters. Before migrating flags, the tool runs a segment migration phase that converts referenced LaunchDarkly segments into Datadog saved filters and substitutes them into targeting rules. Flags whose migrated targeting uses a segment that couldn't be migrated fail, even if they also use unsupported operators (`before`, `after`) or split rollouts that Datadog can't bucket the same way. Otherwise, flags with those unsupported features in the default rule or an enabled rule of a checked environment are automatically skipped with an explanation (see [Unsupported features](#unsupported-features) for which rules and environments are checked). Flags with prerequisites are migrated with a warning, since Datadog does not enforce prerequisites.
 
 In **Auto** distribution-channel mode, existing flags keep their current channel and new flags use Datadog's default. Semantic-version targeting is supported by both client and server SDKs, so it does not change the channel. Explicit Client, Server, and All modes set the corresponding channel on every selected flag.
 
@@ -238,14 +239,31 @@ Flags that target `ld_application` or `ld_device` context kinds (auto-populated 
 
 ## Unsupported features
 
-Some LaunchDarkly features have no direct equivalent in Datadog. The tool handles each case automatically — either by skipping the affected flag entirely or by applying the closest supported equivalent and recording the adjustment in the migration results.
+Some LaunchDarkly features have no direct equivalent in Datadog. The tool handles each case automatically — either by skipping the affected flag entirely, by failing it with a reason when migrating it would change who it targets, or by applying the closest supported equivalent and recording the adjustment in the migration results.
 
 ### Flags that are skipped
 
 | Feature | Reason |
 |---|---|
-| Date targeting (`before` / `after` operators) | Date-based targeting conditions have no equivalent in Datadog targeting filters. Flags that use these operators are skipped. |
+| Date targeting (`before` / `after` operators) | Date-based targeting conditions have no equivalent in Datadog targeting filters. Flags with these operators in an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). |
 | Archived flags | Archived flags are excluded from the migration entirely. |
+| Progressive rollouts that are still running | When the default rule or an enabled rule in a [checked environment](#flags-that-fail-migration) uses a progressive rollout, the tool checks the flag's LaunchDarkly release. Flags whose release is in progress, or whose release status can't be checked, are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). |
+| Percentage rollouts bucketed by an attribute other than the user key (`bucketBy`), or by a context kind other than `user` | Datadog buckets subjects by their targeting key, so subjects would get different variations. Flags with such a split in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). A rollout without a context kind treats `bucketBy` as a literal attribute name, so `bucketBy: "/key"` is skipped too. Rollouts that serve a single variation are not affected. |
+
+### Flags that fail migration
+
+A flag fails with a reason, and nothing is written for it, when the targeting the migration would write depends on a segment that couldn't be migrated as a saved filter. Dropping the condition would widen the rule (`is in`) or invert it (`is not in`). The flag's reason names the segment, and the **Saved Filters** tab of the migration report explains why it wasn't migrated. In non-interactive mode the run exits with code 1.
+
+New flags are checked in every mapped environment. When you re-migrate a flag that already exists in Datadog, only environments that are on in LaunchDarkly get their targeting rewritten, so only their targeting can fail or skip the flag. Environments that are off are still disabled in Datadog. Disabled rules are not migrated, so they don't skip or fail a flag. A segment failure takes precedence over [unsupported targeting](#flags-that-are-skipped): a flag that would otherwise be skipped for it fails, its reason names the segment and the unsupported targeting, and a non-interactive run exits with code 1. Flags skipped for structural reasons are still skipped: archived flags, flags with no variants, and targeting that reaches another migration limit before the segment, such as a rule with too many segment combinations.
+
+| Case | How to fix it |
+|---|---|
+| Big segments: synced segments (such as Hightouch segments) and list-based big segments | LaunchDarkly's segment endpoints don't return big segment membership, and the migration tool doesn't import big segment exports, so they can't be copied. Replace the segment with targeting rules, or migrate the flag manually. |
+| Deleted or missing segments | Remove the reference from the flag in LaunchDarkly. |
+| Segments that use multi-context membership or nested segments, or whose `is not in` form would need too many targeting rules | Simplify the segment in LaunchDarkly, or migrate the flag manually. |
+| Saved filter name conflicts that were skipped | Re-run and choose to add a prefix. |
+| The segment couldn't be read from LaunchDarkly | Fix the error shown on the **Saved Filters** tab (for example, the API key's access to that environment) and re-run the migration. Only flags whose migrated targeting uses a segment that couldn't be read fail; the error doesn't affect other environments. |
+| The saved filter couldn't be created or updated | Fix the error shown on the **Saved Filters** tab and re-run the migration. |
 
 ### Flags that are migrated with adjustments
 
@@ -267,10 +285,10 @@ Some LaunchDarkly features have no direct equivalent in Datadog. The tool handle
 
 Before processing individual flags, the tool runs a **segment migration phase**:
 
-- Scans all selected flags for `segmentMatch` clauses and collects the referenced segment keys per environment
+- Scans the enabled rules of all selected flags for `segmentMatch` clauses and collects the referenced segment keys per environment
 - Fetches those segments from the LaunchDarkly API
 - Checks existing Datadog saved filters for already-migrated segments (idempotency via `migration_metadata`)
-- Creates a Datadog saved filter for each segment — using `LIST` type for pure key-inclusion segments and `RULES` type for all others
+- Creates a Datadog saved filter for each new segment, or updates the existing one — using `LIST` type for pure key-inclusion segments and `RULES` type for all others. Segments that can't be copied are reported as Skipped or Failed on the **Saved Filters** tab
 - Builds a negated variant for any segment referenced with `negate: true`, using De Morgan's law to derive the inverse rules
 - Handles cross-project name conflicts interactively (skip or add a prefix)
 - Returns a lookup map used by the flag targeting step to substitute saved filter references in place of `segmentMatch` clauses
@@ -286,4 +304,4 @@ For each selected flag, the tool:
 - Updates existing Datadog flags with the LaunchDarkly display name and replaces their targeting in mapped environments where the source flag is enabled
 - Enables the flag in Datadog environments where it was enabled (`on: true`) in LaunchDarkly
 
-Archived flags and flags using unsupported operators (`before`, `after`) are skipped automatically. Individual segment rules that use unsupported features (multi-context membership, nested `segmentMatch`, or negation explosions) are skipped with a warning; the flags that reference them are still migrated with their other targeting rules intact.
+Archived flags are skipped automatically, and so are flags with unsupported operators (`before`, `after`) or split rollouts that don't bucket by the user key in the default rule or an enabled rule of a checked environment, unless a segment failure takes precedence ([details](#flags-that-are-skipped)), with a reason in the migration results. Flags whose migrated targeting uses a segment that couldn't be migrated as a saved filter [fail](#flags-that-fail-migration). Segments that match no one (no rules and no included targets) are not copied: a condition never matches them with `is in` and always matches them with `is not in`, while other segments in the same condition and the rule's other conditions still apply. Big segments can look empty through the LaunchDarkly API, but they are not treated as matching no one; flags whose migrated targeting uses them fail, unless the rule can never match because it also requires `is in` a segment that matches no one.

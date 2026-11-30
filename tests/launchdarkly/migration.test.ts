@@ -16,6 +16,7 @@ import {
 	buildVariants,
 	findProjectEditorRoleKeys,
 	findTeamsWithEditAccess,
+	findUnmigratedSegmentBlocker,
 	getEnvsToDisable,
 	getEnvsToEnable,
 	mapFlagType,
@@ -28,7 +29,9 @@ import {
 import type {
 	LDClause,
 	LDCustomRole,
+	LDEnvironmentConfig,
 	LDFlag,
+	LDRule,
 	LDTeamWithRoles,
 } from '../../src/launchdarkly/types.js';
 
@@ -2551,5 +2554,439 @@ describe('buildFlagTags', () => {
 	it('does not add team tags when no editor teams are provided', () => {
 		const tags = buildFlagTags(['checkout'], 'my-project');
 		expect(tags).toEqual(['checkout', 'project:my-project']);
+	});
+});
+
+// ─── Unmigratable targeting blocks the flag ───────────────────────────────────
+
+function productionFlag(config: Partial<LDEnvironmentConfig>): LDFlag {
+	return makeFlag({
+		key: 'checkout',
+		environments: {
+			production: {
+				on: true,
+				archived: false,
+				targets: [],
+				contextTargets: [],
+				rules: [],
+				fallthrough: { variation: 0 },
+				offVariation: 1,
+				prerequisites: [],
+				_environmentName: 'Production',
+				...config,
+			},
+		},
+	});
+}
+
+function splitRule(overrides: Partial<LDRule> = {}): LDRule {
+	return {
+		_id: 'r1',
+		clauses: [makeClause()],
+		trackEvents: false,
+		rollout: {
+			variations: [
+				{ variation: 0, weight: 50000 },
+				{ variation: 1, weight: 50000 },
+			],
+			bucketBy: 'visitor_id',
+		},
+		...overrides,
+	};
+}
+
+describe('shouldSkipFlag — rollout bucketBy', () => {
+	it('blocks a rule split bucketed by a non-key attribute', () => {
+		const flag = productionFlag({
+			rules: [splitRule({ description: 'Holdout' })],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: true,
+			reason:
+				'Rule "Holdout" in production splits traffic by "visitor_id", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by the user key in LaunchDarkly, or migrate this flag manually',
+		});
+	});
+
+	it('numbers unnamed rules', () => {
+		const flag = productionFlag({
+			rules: [
+				{ ...splitRule(), rollout: undefined, variation: 0 },
+				splitRule(),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production']).reason).toMatch(
+			/^Rule 2 in production splits traffic by "visitor_id"/,
+		);
+	});
+
+	it('blocks a default rule split bucketed by a non-key attribute', () => {
+		const rollout = splitRule().rollout;
+		const flag = productionFlag({ fallthrough: { rollout } });
+		expect(shouldSkipFlag(flag, ['production']).reason).toMatch(
+			/^The default rule in production splits traffic by "visitor_id"/,
+		);
+	});
+
+	it.each([
+		{ bucketBy: undefined, contextKind: undefined },
+		{ bucketBy: 'key', contextKind: undefined },
+		{ bucketBy: 'key', contextKind: 'user' },
+		{ bucketBy: '/key', contextKind: 'user' },
+		{ bucketBy: undefined, contextKind: 'user' },
+	])('migrates splits bucketed by the user key (%o)', ({
+		bucketBy,
+		contextKind,
+	}) => {
+		const flag = productionFlag({
+			rules: [
+				splitRule({
+					rollout: {
+						variations: [
+							{ variation: 0, weight: 50000 },
+							{ variation: 1, weight: 50000 },
+						],
+						bucketBy,
+						contextKind,
+					},
+				}),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+	});
+
+	it('blocks a legacy split bucketed by a literal "/key" attribute', () => {
+		const flag = productionFlag({
+			rules: [
+				splitRule({
+					rollout: {
+						variations: [
+							{ variation: 0, weight: 50000 },
+							{ variation: 1, weight: 50000 },
+						],
+						bucketBy: '/key',
+					},
+				}),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production']).reason).toMatch(
+			/^Rule 1 in production splits traffic by "\/key"/,
+		);
+	});
+
+	it.each([
+		undefined,
+		'key',
+		'/key',
+	])('blocks a split bucketed by a non-user context kind (bucketBy=%s)', (bucketBy) => {
+		const flag = productionFlag({
+			fallthrough: {
+				rollout: {
+					variations: [
+						{ variation: 0, weight: 50000 },
+						{ variation: 1, weight: 50000 },
+					],
+					contextKind: 'organization',
+					bucketBy,
+				},
+			},
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: true,
+			reason:
+				'The default rule in production splits traffic by the "organization" context, but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by the user key in LaunchDarkly, or migrate this flag manually',
+		});
+	});
+
+	it('migrates a single-variation rollout for a non-user context kind', () => {
+		const flag = productionFlag({
+			fallthrough: {
+				rollout: {
+					variations: [
+						{ variation: 0, weight: 100000 },
+						{ variation: 1, weight: 0 },
+					],
+					contextKind: 'organization',
+				},
+			},
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+	});
+
+	it('migrates a rollout that serves a single variation', () => {
+		const flag = productionFlag({
+			rules: [
+				splitRule({
+					rollout: {
+						variations: [
+							{ variation: 0, weight: 100000 },
+							{ variation: 1, weight: 0 },
+						],
+						bucketBy: 'visitor_id',
+					},
+				}),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+	});
+
+	it('ignores disabled rules and unselected environments', () => {
+		const flag = productionFlag({ rules: [splitRule({ disabled: true })] });
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+		expect(
+			shouldSkipFlag(productionFlag({ rules: [splitRule()] }), ['staging']),
+		).toEqual({ skip: false });
+	});
+
+	it.each([
+		[
+			'an unsupported operator',
+			{
+				_id: 'r1',
+				clauses: [makeClause({ op: 'before', values: [0] })],
+				trackEvents: false,
+				variation: 0,
+			},
+		],
+		['a custom bucketBy split', splitRule()],
+	] as const)('ignores a disabled rule with %s after prerequisites in another environment', (_label, rule) => {
+		const flagWithRule = (disabled: boolean): LDFlag => {
+			const flag = productionFlag({
+				prerequisites: [{ key: 'parent', variation: 0 }],
+			});
+			const production = flag.environments?.production;
+			if (!production) throw new Error('missing production');
+			(flag.environments as Record<string, LDEnvironmentConfig>).staging = {
+				...production,
+				prerequisites: [],
+				rules: [{ ...rule, disabled } as LDRule],
+				_environmentName: 'Staging',
+			};
+			return flag;
+		};
+		expect(
+			shouldSkipFlag(flagWithRule(true), ['production', 'staging']),
+		).toEqual({
+			skip: false,
+			warn: 'Flag has prerequisites which are not enforced in Datadog',
+		});
+		expect(
+			shouldSkipFlag(flagWithRule(false), ['production', 'staging']).skip,
+		).toBe(true);
+	});
+
+	it('ignores a progressive rollout on a disabled rule', () => {
+		const flag = productionFlag({
+			rules: [
+				{
+					...splitRule({ disabled: true }),
+					rollout: undefined,
+					variation: 0,
+					progressiveRolloutConfig: {
+						controlVariation: 1,
+						endVariation: 0,
+						steps: [],
+					},
+				},
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+	});
+
+	it('still checks other rules when the flag has a progressive rollout', () => {
+		const progressive = {
+			controlVariation: 1,
+			endVariation: 0,
+			steps: [
+				{ rolloutWeight: 50000, duration: { quantity: 1, unit: 'hour' } },
+			],
+		};
+		const bucketed = productionFlag({
+			fallthrough: { progressiveRolloutConfig: progressive },
+			rules: [splitRule()],
+		});
+		expect(shouldSkipFlag(bucketed, ['production']).skip).toBe(true);
+
+		const unsupported = productionFlag({
+			fallthrough: { progressiveRolloutConfig: progressive },
+			rules: [
+				{
+					_id: 'r1',
+					clauses: [makeClause({ op: 'before', values: [0] })],
+					trackEvents: false,
+					variation: 0,
+				},
+			],
+		});
+		expect(shouldSkipFlag(unsupported, ['production']).skip).toBe(true);
+	});
+
+	it('reports both a progressive rollout and prerequisites', () => {
+		const flag = productionFlag({
+			fallthrough: {
+				progressiveRolloutConfig: {
+					controlVariation: 1,
+					endVariation: 0,
+					steps: [],
+				},
+			},
+			prerequisites: [{ key: 'parent', variation: 0 }],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: false,
+			hasProgressiveRollout: true,
+			warn: 'Flag has prerequisites which are not enforced in Datadog',
+		});
+	});
+});
+
+describe('buildAllocations — unmigrated segments block the flag', () => {
+	it.each([
+		[true, 'not in segment'],
+		[false, 'segment'],
+	])('blocks a rule using a segment without a saved filter (negate=%s)', (negate, label) => {
+		const flag = productionFlag({
+			rules: [
+				{
+					_id: 'r1',
+					clauses: [
+						makeClause({ op: 'in', attribute: 'country', values: ['US'] }),
+						makeClause({
+							_id: 'c2',
+							op: 'segmentMatch',
+							attribute: 'segmentMatch',
+							values: ['synced-power-users'],
+							negate,
+						}),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+			],
+		});
+		const result = buildAllocations(
+			flag,
+			new Map([['production', ddProd]]),
+			new Map(),
+			new Map(),
+			new Map(),
+			new Map([
+				[
+					`synced-power-users:production:${negate}`,
+					'Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter',
+				],
+			]),
+		);
+		expect(result).toEqual({
+			flagSkip: `Rule uses ${label} "synced-power-users", which could not be migrated as a saved filter: Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter (env: production)`,
+			unmigratedSavedFilter: true,
+		});
+	});
+});
+
+describe('findUnmigratedSegmentBlocker', () => {
+	const bigSegmentReason =
+		'Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter';
+
+	function segmentClause(id: string, segmentKey: string, negate = false) {
+		return makeClause({
+			_id: id,
+			op: 'segmentMatch',
+			attribute: 'segmentMatch',
+			values: [segmentKey],
+			negate,
+		});
+	}
+
+	function blocker(rules: LDRule[]): string | undefined {
+		return findUnmigratedSegmentBlocker(
+			productionFlag({ rules }),
+			new Map([['production', ddProd]]),
+			new Map(),
+			new Map([['empty-segment:production:false', false]]),
+			new Map([['synced-power-users:production:true', bigSegmentReason]]),
+		);
+	}
+
+	it('reports a big segment in a rule that also uses an unsupported operator', () => {
+		expect(
+			blocker([
+				{
+					_id: 'r1',
+					clauses: [
+						makeClause({ op: 'before', attribute: 'signup', values: [0] }),
+						segmentClause('c2', 'synced-power-users', true),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+			]),
+		).toBe(
+			`Rule uses not in segment "synced-power-users", which could not be migrated as a saved filter: ${bigSegmentReason} (env: production)`,
+		);
+	});
+
+	it('ignores a rule that can never match because it is in a match-none segment', () => {
+		expect(
+			blocker([
+				{
+					_id: 'r1',
+					clauses: [
+						segmentClause('c1', 'synced-power-users', true),
+						segmentClause('c2', 'empty-segment'),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+			]),
+		).toBeUndefined();
+	});
+
+	it('reports nothing when an earlier rule exceeds the fan-out cap', () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `seg-${i}`);
+		const lookup = new Map(
+			ids.map((k) => [`${k}:production:false`, `sf-${k}`]),
+		);
+		const flag = productionFlag({
+			rules: [
+				{
+					_id: 'r1',
+					clauses: [
+						makeClause({ _id: 'c1', op: 'segmentMatch', values: [...ids] }),
+						makeClause({ _id: 'c2', op: 'segmentMatch', values: [...ids] }),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+				{
+					_id: 'r2',
+					clauses: [segmentClause('c3', 'synced-power-users', true)],
+					trackEvents: false,
+					variation: 0,
+				},
+			],
+		});
+		expect(
+			findUnmigratedSegmentBlocker(
+				flag,
+				new Map([['production', ddProd]]),
+				lookup,
+				new Map(),
+				new Map([['synced-power-users:production:true', bigSegmentReason]]),
+			),
+		).toBeUndefined();
+	});
+
+	it('ignores disabled rules', () => {
+		expect(
+			blocker([
+				{
+					_id: 'r1',
+					disabled: true,
+					clauses: [segmentClause('c1', 'synced-power-users', true)],
+					trackEvents: false,
+					variation: 0,
+				},
+			]),
+		).toBeUndefined();
 	});
 });

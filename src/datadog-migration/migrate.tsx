@@ -52,6 +52,7 @@ import {
 	migrationFilename,
 } from '../helpers/migration-files.js';
 import { writeJsonOutput } from '../helpers/output.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import {
 	resolveMigrationTargetTags,
 	selectMigrationTagMode,
@@ -73,12 +74,15 @@ import {
 	datadogDistributionChannel,
 	datadogValueType,
 	discoverSavedFilterRefs,
+	existingFlagTargetingEnvMapping,
 	findTargetFlag,
+	findUnmigratedSavedFilterBlocker,
 	getDatadogEnvsToDisable,
 	getDatadogEnvsToEnable,
 	planDatadogVariantSync,
 	remapAllocationVariantKeys,
 	remapDefaultVariantKeys,
+	type UnmigratedSavedFilter,
 	unsupportedTargetingReason,
 } from './helpers/migration.js';
 import {
@@ -784,6 +788,8 @@ async function executeDatadogMigration(
 	// ── Phase 1: Saved filters ────────────────────────────────────────────────
 	let savedFilterIdMap = new Map<string, string>();
 	let savedFilterStats: DatadogSavedFilterMigrationStats | undefined;
+	let savedFilterResults: SavedFilterResult[] | undefined;
+	const unmigratedSavedFilters = new Map<string, UnmigratedSavedFilter>();
 	let phase1Subheader: string | undefined;
 	const refs = discoverSavedFilterRefs(
 		[...details.values()],
@@ -802,6 +808,14 @@ async function executeDatadogMigration(
 			});
 			savedFilterIdMap = result.savedFilterIdMap;
 			savedFilterStats = result.stats;
+			savedFilterResults = result.results;
+			for (const filter of result.results) {
+				if (filter.status !== 'skipped' && filter.status !== 'failed') continue;
+				unmigratedSavedFilters.set(filter.sourceId, {
+					name: filter.sourceName,
+					reason: filter.details ?? 'saved filter was not migrated',
+				});
+			}
 			report.dryRunRequests.push(...result.dryRunRequests);
 			const { created, reused, updated, adopted, skipped } = result.stats;
 			const createdVerb = dryRun ? 'would be created' : 'created';
@@ -819,13 +833,27 @@ async function executeDatadogMigration(
 				chalk.yellow(String(skipped)) +
 				chalk.gray(' skipped');
 		} catch (error) {
+			const message = formatAxiosError(error);
+			const reason = `saved filter migration failed (${message})`;
+			savedFilterResults = [];
+			for (const id of refs) {
+				unmigratedSavedFilters.set(id, { name: id, reason });
+				savedFilterResults.push({
+					status: 'failed',
+					sourceId: id,
+					sourceName: id,
+					details: `Saved filter migration failed: ${message}`,
+				});
+			}
 			console.log(
 				chalk.yellow(
-					`  Saved filter migration failed (${formatAxiosError(error)}) — flags that reference saved filters will be skipped`,
+					`  Saved filter migration failed (${message}) — flags fail when targeting the migration writes references a saved filter`,
 				),
 			);
 		}
 		console.log();
+	} else {
+		savedFilterResults = [];
 	}
 
 	// ── Phase 2: Flags ────────────────────────────────────────────────────────
@@ -873,6 +901,7 @@ async function executeDatadogMigration(
 		skippedFlags: skippedFlags.length > 0 ? skippedFlags : undefined,
 		syncedFlagKeys: syncedFlagKeys.length > 0 ? syncedFlagKeys : undefined,
 		savedFilterMigration: savedFilterStats,
+		savedFilters: savedFilterResults,
 		flags: flagRecords,
 		environmentMapping,
 	});
@@ -951,22 +980,45 @@ async function executeDatadogMigration(
 					doSkip(flag.key, 'No variants');
 					continue;
 				}
+				const existing = findTargetFlag(targetFlags, detail);
+				// Re-migrating an existing flag rewrites targeting only in enabled
+				// source environments, so only their targeting can block it.
+				const targetingEnvMapping = existing
+					? existingFlagTargetingEnvMapping(detail, envMapping)
+					: envMapping;
 				const unsupported = unsupportedTargetingReason(
 					detail,
-					envMapping,
+					targetingEnvMapping,
 					sourceEnvironmentNames,
 				);
 				if (unsupported) {
-					doSkip(flag.key, unsupported);
+					// A saved filter failure takes precedence over unsupported
+					// targeting, so the run reports it and exits non-zero.
+					const savedFilterBlocker = findUnmigratedSavedFilterBlocker(
+						detail,
+						targetingEnvMapping,
+						savedFilterIdMap,
+						unmigratedSavedFilters,
+					);
+					if (savedFilterBlocker) {
+						doFail(
+							flag.key,
+							`${savedFilterBlocker}; also skipped otherwise: ${unsupported}`,
+						);
+					} else {
+						doSkip(flag.key, unsupported);
+					}
 					continue;
 				}
 				const built = buildDatadogAllocations(
 					detail,
-					envMapping,
+					targetingEnvMapping,
 					savedFilterIdMap,
+					unmigratedSavedFilters,
 				);
 				if ('flagSkip' in built) {
-					doSkip(flag.key, built.flagSkip);
+					if (built.unmigratedSavedFilter) doFail(flag.key, built.flagSkip);
+					else doSkip(flag.key, built.flagSkip);
 					continue;
 				}
 				const plan: FlagPlan = {
@@ -979,7 +1031,6 @@ async function executeDatadogMigration(
 					envsToDisable: getDatadogEnvsToDisable(detail, envMapping),
 				};
 
-				const existing = findTargetFlag(targetFlags, detail);
 				if (existing) {
 					if (plan.envsToEnable.length > 0) {
 						activeRunner.printMessage(

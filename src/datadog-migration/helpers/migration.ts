@@ -412,16 +412,69 @@ function conditionValues(value: unknown): string[] {
 	return [String(value)];
 }
 
+/** Why a source saved filter has no target saved filter. */
+export interface UnmigratedSavedFilter {
+	name: string;
+	reason: string;
+}
+
+function unmigratedSavedFilterReason(
+	savedFilterId: string,
+	unmigratedSavedFilters: ReadonlyMap<string, UnmigratedSavedFilter>,
+): string {
+	const issue = unmigratedSavedFilters.get(savedFilterId);
+	const label =
+		issue && issue.name !== savedFilterId
+			? `Saved filter "${issue.name}" (${savedFilterId})`
+			: `Saved filter ${savedFilterId}`;
+	return issue
+		? `${label} could not be migrated: ${issue.reason}`
+		: `${label} could not be migrated`;
+}
+
+/**
+ * The saved filter failure `buildDatadogAllocations` reports for `envMapping`,
+ * if any. A flag skipped for unsupported targeting is checked with this so the
+ * saved filter failure takes precedence. The builder's own order decides: when
+ * it stops first for another reason (such as an unknown variant), there is no
+ * saved filter failure and the flag stays skipped.
+ */
+export function findUnmigratedSavedFilterBlocker(
+	detail: DatadogStatusFlagDetail,
+	envMapping: EnvironmentMappingInput<string>,
+	savedFilterIdMap: ReadonlyMap<string, string> = new Map(),
+	unmigratedSavedFilters: ReadonlyMap<
+		string,
+		UnmigratedSavedFilter
+	> = new Map(),
+): string | undefined {
+	const built = buildDatadogAllocations(
+		detail,
+		envMapping,
+		savedFilterIdMap,
+		unmigratedSavedFilters,
+	);
+	return 'flagSkip' in built && built.unmigratedSavedFilter
+		? built.flagSkip
+		: undefined;
+}
+
+/**
+ * `unmigratedSavedFilter` marks targeting that references a saved filter that
+ * was not copied; the migration reports it as a failure, since the flag needs
+ * action before it can be migrated correctly.
+ */
 export type DatadogAllocationBuildResult =
 	| { allocations: DatadogAllocationForFlagCreation[] }
-	| { flagSkip: string };
+	| { flagSkip: string; unmigratedSavedFilter?: true };
 
 /**
  * Translate source-org targeting filters into target-org requests.
  *
  * - Variant UUIDs become variant keys (keys are identical in both orgs).
  * - Saved filter UUIDs are remapped through `savedFilterIdMap`; an unmapped
- *   reference skips the flag rather than silently widening targeting.
+ *   reference blocks the flag rather than silently widening targeting, with the
+ *   reason from `unmigratedSavedFilters` (keyed by source UUID) when known.
  * - Targeting filter keys are unique per org, so when one source environment
  *   fans out to several target environments each copy gets an environment
  *   suffix. One-to-one mappings keep the source key.
@@ -430,6 +483,10 @@ export function buildDatadogAllocations(
 	detail: DatadogStatusFlagDetail,
 	envMapping: EnvironmentMappingInput<string>,
 	savedFilterIdMap: ReadonlyMap<string, string> = new Map(),
+	unmigratedSavedFilters: ReadonlyMap<
+		string,
+		UnmigratedSavedFilter
+	> = new Map(),
 ): DatadogAllocationBuildResult {
 	const variantKeysById = new Map(
 		detail.variants.map((variant) => [variant.id, variant.key]),
@@ -451,7 +508,11 @@ export function buildDatadogAllocations(
 							const targetId = savedFilterIdMap.get(condition.saved_filter_id);
 							if (targetId === undefined) {
 								return {
-									flagSkip: `Saved filter ${condition.saved_filter_id} could not be migrated`,
+									flagSkip: unmigratedSavedFilterReason(
+										condition.saved_filter_id,
+										unmigratedSavedFilters,
+									),
+									unmigratedSavedFilter: true,
 								};
 							}
 							conditions.push({ saved_filter_id: targetId });
@@ -529,6 +590,24 @@ function isSourceEnvironmentEnabled(
 		detail.environments.find(
 			(environment) => environment.environmentId === sourceEnvironmentId,
 		)?.status === 'ENABLED'
+	);
+}
+
+/**
+ * Source environments whose targeting a re-migration rewrites. An existing
+ * target flag gets targeting only for enabled source environments; the
+ * others are only disabled, so their targeting must not block the sync. A new
+ * flag is created with the targeting of every mapped environment, so callers
+ * check all of them instead.
+ */
+export function existingFlagTargetingEnvMapping(
+	detail: DatadogStatusFlagDetail,
+	envMapping: EnvironmentMappingInput<string>,
+): EnvironmentMappingInput<string> {
+	return new Map(
+		[...envMapping].filter(([sourceEnvironmentId]) =>
+			isSourceEnvironmentEnabled(detail, sourceEnvironmentId),
+		),
 	);
 }
 

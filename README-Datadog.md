@@ -89,6 +89,8 @@ The available categories are:
 
 Before copying flags, the tool copies the saved filters they reference. A saved filter copied on an earlier run is updated in place, so edits in the source org carry over. A new saved filter is created with migration metadata that points back to its source filter. Saved filters are never deleted from the target org.
 
+A flag whose migrated targeting references a saved filter that wasn't copied or updated (skipped, failed, or unreadable in the source org) fails rather than being migrated with wider targeting, and nothing is written for it. The flag's reason names the saved filter and why it wasn't migrated. In non-interactive mode the run exits with code 1. A saved filter failure takes precedence over [unsupported targeting](#flags-that-are-skipped): a flag that would otherwise be skipped for it fails, its reason names the saved filter and the unsupported targeting, and a non-interactive run exits with code 1. Flags skipped for structural reasons are still skipped: an unknown value type, no variants, or a targeting filter that references an unknown variant before the saved filter. New flags are checked in every mapped environment. When you re-migrate a flag that already exists in the target org, only environments that are enabled in the source org get their targeting rewritten, so only their targeting can fail or skip the flag. Disabled environments are still disabled in the target org.
+
 If the target org already has a saved filter with the same name that this tool didn't copy, you choose how to handle the conflicts:
 
 - **Skip** the conflicting filters.
@@ -188,7 +190,7 @@ An `org-diff-<source-site>-<target-site>-<timestamp>.xlsx` workbook is written t
 
 | Feature | Reason |
 |---|---|
-| Progressive rollouts, scheduled rollouts, experiments, and environment overrides | That state can't be copied between orgs. Flags whose targeting uses any of them are skipped with an explanation. |
+| Progressive rollouts, scheduled rollouts, experiments, and environment overrides | That state can't be copied between orgs. Flags whose migrated targeting uses any of them are skipped with an explanation, unless a [saved filter failure takes precedence](#saved-filters). For a flag that already exists in the target org, only environments enabled in the source org count. An environment override only counts in environments enabled in the source org, for new and existing flags. |
 
 ### Not copied
 

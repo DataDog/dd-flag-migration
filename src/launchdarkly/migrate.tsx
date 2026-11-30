@@ -67,6 +67,7 @@ import {
 	migrationFilename,
 } from '../helpers/migration-files.js';
 import { writeJsonOutput } from '../helpers/output.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import {
 	resolveMigrationTargetTags,
 	selectMigrationTagMode,
@@ -92,8 +93,11 @@ import {
 	buildDefaultVariantKeyPerEnv,
 	buildFlagTags,
 	buildVariants,
+	existingFlagTargetingEnvMapping,
+	existingFlagTargetingEnvs,
 	findProjectEditorRoleKeys,
 	findTeamsWithEditAccess,
+	findUnmigratedSegmentBlocker,
 	getEnvsToDisable,
 	getEnvsToEnable,
 	hasJsonArrayVariants,
@@ -106,6 +110,7 @@ import {
 } from './helpers/migration.js';
 import {
 	discoverSegmentRefs,
+	failedSegmentPhase,
 	migrateSegments,
 	planDryRunSegments,
 } from './segments.js';
@@ -1170,8 +1175,10 @@ async function executeMigration(
 	// ── Phase 1: Migrate segments as saved filters ─────────────────────────────
 	let savedFilterLookup = new Map<string, string>();
 	let segmentConstantLookup = new Map<string, boolean>();
+	let unmigratedSegmentReasons = new Map<string, string>();
 	let phase1Subheader: string | undefined;
 	let segmentMigrationStats: LDMigrationFile['segmentMigration'];
+	let savedFilterResults: SavedFilterResult[] | undefined;
 	if (dryRun) {
 		try {
 			const segmentResult = await planDryRunSegments({
@@ -1182,25 +1189,24 @@ async function executeMigration(
 			});
 			savedFilterLookup = segmentResult.savedFilterLookup;
 			segmentConstantLookup = segmentResult.segmentConstantLookup;
+			savedFilterResults = segmentResult.results;
+			unmigratedSegmentReasons = segmentResult.unmigratedReasons;
 		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			const failed = failedSegmentPhase(
+				discoverSegmentRefs(detailedFlags, [...envMapping.keys()]),
+				message,
+			);
+			savedFilterResults = failed.results;
+			unmigratedSegmentReasons = failed.unmigratedReasons;
 			console.log(
-				chalk.yellow(
-					`  ⚠ Segment dry-run planning failed: ${err instanceof Error ? err.message : String(err)}`,
-				),
+				chalk.yellow(`  ⚠ Segment dry-run planning failed: ${message}`),
 			);
 			console.log(
 				chalk.dim(
-					'    Falling back to synthetic saved-filter IDs; empty segment folding may be inaccurate.',
+					'    Flags fail when targeting the migration writes uses a segment.',
 				),
 			);
-			const refs = discoverSegmentRefs(detailedFlags, [...envMapping.keys()]);
-			for (let i = 0; i < refs.length; i++) {
-				const { segmentKey, envKey, negated } = refs[i];
-				savedFilterLookup.set(
-					`${segmentKey}:${envKey}:${negated}`,
-					`dry-run-placeholder-${i}`,
-				);
-			}
 		}
 	} else {
 		try {
@@ -1216,6 +1222,8 @@ async function executeMigration(
 			savedFilterLookup = segmentResult.savedFilterLookup;
 			segmentConstantLookup = segmentResult.segmentConstantLookup;
 			segmentMigrationStats = segmentResult.stats;
+			savedFilterResults = segmentResult.results;
+			unmigratedSegmentReasons = segmentResult.unmigratedReasons;
 			if (segmentResult.stats.discovered > 0) {
 				const {
 					created: sc,
@@ -1233,13 +1241,18 @@ async function executeMigration(
 					chalk.gray(' skipped as saved filters');
 			}
 		} catch (err) {
-			console.log(
-				chalk.yellow(
-					`  ⚠ Segment migration failed: ${err instanceof Error ? err.message : String(err)}`,
-				),
+			const message = err instanceof Error ? err.message : String(err);
+			const failed = failedSegmentPhase(
+				discoverSegmentRefs(detailedFlags, [...envMapping.keys()]),
+				message,
 			);
+			savedFilterResults = failed.results;
+			unmigratedSegmentReasons = failed.unmigratedReasons;
+			console.log(chalk.yellow(`  ⚠ Segment migration failed: ${message}`));
 			console.log(
-				chalk.dim('    Flags with segmentMatch clauses will be skipped.'),
+				chalk.dim(
+					'    Flags fail when targeting the migration writes uses a segment.',
+				),
 			);
 		}
 	}
@@ -1408,6 +1421,7 @@ async function executeMigration(
 					jsonArrayWrappedKeys.length > 0 ? jsonArrayWrappedKeys : undefined,
 				flagKeyMapping: flagKeyMappingsForReport(),
 				segmentMigration: segmentMigrationStats,
+				savedFilters: savedFilterResults,
 				flags: detailedFlags,
 				environmentMapping: environmentMappingArr,
 			};
@@ -1471,19 +1485,41 @@ async function executeMigration(
 		for (const flag of detailedFlags) {
 			activeRunner.beginFlag(flag.key);
 			try {
+				const targetKey = targetKeyBySource?.get(flag.key) ?? flag.key;
+				const conflict = nonInteractive
+					? classifyNonInteractiveConflict(
+							datadogFlags,
+							projectKey,
+							flag.key,
+							targetKey,
+						)
+					: classifyConflict(datadogFlags, projectKey, flag.key);
+				// Re-migrating an existing flag rewrites targeting only in active
+				// environments, so only their targeting can block it.
+				const isExistingFlag =
+					conflict.type === 'same_project' || conflict.type === 'manual';
+
+				const targetingEnvMapping = isExistingFlag
+					? existingFlagTargetingEnvMapping(flag, envMapping)
+					: envMapping;
+
 				// Check skip conditions
-				const skipResult = shouldSkipFlag(flag, selectedEnvs);
-				if (skipResult.skip) {
-					doSkip(
-						flag.key,
-						`Skipped ${chalk.cyan(flag.key)} — ${skipResult.reason}`,
-						skipResult.reason ?? 'Unknown',
-					);
-					continue;
-				}
+				const skipResult = shouldSkipFlag(
+					flag,
+					isExistingFlag
+						? existingFlagTargetingEnvs(flag, selectedEnvs)
+						: selectedEnvs,
+				);
+				let unsupported: { reason: string; message: string } | undefined =
+					skipResult.skip
+						? {
+								reason: skipResult.reason ?? 'Unknown',
+								message: `Skipped ${chalk.cyan(flag.key)} — ${skipResult.reason}`,
+							}
+						: undefined;
 
 				// Check progressive rollout status via releases API
-				if (skipResult.hasProgressiveRollout) {
+				if (!unsupported && skipResult.hasProgressiveRollout) {
 					try {
 						const release = await fetchFlagRelease(
 							ldApiKey,
@@ -1491,22 +1527,44 @@ async function executeMigration(
 							flag.key,
 						);
 						if (release && isReleaseInProgress(release)) {
-							doSkip(
-								flag.key,
-								`Skipped ${chalk.cyan(flag.key)} — progressive rollout is in progress`,
-								'Progressive rollout is in progress',
-							);
-							continue;
+							unsupported = {
+								reason: 'Progressive rollout is in progress',
+								message: `Skipped ${chalk.cyan(flag.key)} — progressive rollout is in progress`,
+							};
 						}
 						// Release is complete or not found — safe to migrate
 					} catch (_err) {
-						doSkip(
-							flag.key,
-							`Skipped ${chalk.cyan(flag.key)} — failed to check progressive rollout status`,
-							'Failed to check progressive rollout status',
-						);
-						continue;
+						unsupported = {
+							reason: 'Failed to check progressive rollout status',
+							message: `Skipped ${chalk.cyan(flag.key)} — failed to check progressive rollout status`,
+						};
 					}
+				}
+
+				if (unsupported) {
+					// A saved filter failure takes precedence over unsupported
+					// targeting, so the run reports it and exits non-zero. Archived
+					// flags and flags without variants can't be migrated at all, so
+					// they keep the skip.
+					const savedFilterBlocker =
+						flag.archived || buildVariants(flag).length === 0
+							? undefined
+							: findUnmigratedSegmentBlocker(
+									flag,
+									targetingEnvMapping,
+									savedFilterLookup,
+									segmentConstantLookup,
+									unmigratedSegmentReasons,
+								);
+					if (savedFilterBlocker) {
+						doFail(
+							flag.key,
+							`${savedFilterBlocker}; also skipped otherwise: ${unsupported.reason}`,
+						);
+					} else {
+						doSkip(flag.key, unsupported.message, unsupported.reason);
+					}
+					continue;
 				}
 
 				if (skipResult.warn) {
@@ -1544,31 +1602,27 @@ async function executeMigration(
 				);
 				const allocationsResult = buildAllocations(
 					flag,
-					envMapping,
+					targetingEnvMapping,
 					savedFilterLookup,
 					segmentConstantLookup,
 					defaultVariantKeyPerEnv,
+					unmigratedSegmentReasons,
 				);
 				if (!Array.isArray(allocationsResult)) {
-					doSkip(
-						flag.key,
-						`Skipped ${chalk.cyan(flag.key)} — ${allocationsResult.flagSkip}`,
-						allocationsResult.flagSkip,
-					);
+					if (allocationsResult.unmigratedSavedFilter) {
+						doFail(flag.key, allocationsResult.flagSkip);
+					} else {
+						doSkip(
+							flag.key,
+							`Skipped ${chalk.cyan(flag.key)} — ${allocationsResult.flagSkip}`,
+							allocationsResult.flagSkip,
+						);
+					}
 					continue;
 				}
 				let allocations = allocationsResult;
 				const envsToEnable = getEnvsToEnable(flag, envMapping);
 				const envsToDisable = getEnvsToDisable(flag, envMapping);
-				const targetKey = targetKeyBySource?.get(flag.key) ?? flag.key;
-				const conflict = nonInteractive
-					? classifyNonInteractiveConflict(
-							datadogFlags,
-							projectKey,
-							flag.key,
-							targetKey,
-						)
-					: classifyConflict(datadogFlags, projectKey, flag.key);
 
 				if (nonInteractive && conflict.type === 'duplicate') {
 					const existing = conflict.existingFlag;
@@ -2404,6 +2458,7 @@ async function executeMigration(
 			jsonArrayWrappedKeys.length > 0 ? jsonArrayWrappedKeys : undefined,
 		flagKeyMapping: flagKeyMappingsForReport(),
 		segmentMigration: segmentMigrationStats,
+		savedFilters: savedFilterResults,
 		flags: detailedFlags,
 		environmentMapping: environmentMappingArr,
 	};
@@ -2425,6 +2480,7 @@ async function executeMigration(
 				kind: f.kind,
 			})),
 			flagKeyMapping: flagKeyMappingsForReport(),
+			savedFilters: savedFilterResults,
 			environmentMapping: environmentMappingArr,
 			requests: dryRunRequests,
 		};

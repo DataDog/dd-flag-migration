@@ -19,6 +19,7 @@ import type {
 } from '../datadog/types.js';
 import { mapWithConcurrency } from '../helpers/concurrency.js';
 import { formatAxiosError } from '../helpers/format-axios-error.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import { SAVED_FILTER_NAME_MAX_BYTES } from '../launchdarkly/segments.js';
 import { stableJson } from '../migration-status/utils.js';
 
@@ -300,6 +301,8 @@ export interface DatadogSavedFilterMigrationResult {
 	/** Source saved filter UUID → target saved filter UUID. */
 	savedFilterIdMap: Map<string, string>;
 	stats: DatadogSavedFilterMigrationStats;
+	/** One entry per referenced source saved filter, for the migration report. */
+	results: SavedFilterResult[];
 	dryRunRequests: Array<{ method: string; path: string; body: unknown }>;
 }
 
@@ -594,6 +597,7 @@ async function fetchReferencedSourceFilters(
 	pair: DatadogOrgPair,
 	refs: string[],
 	stats: DatadogSavedFilterMigrationStats,
+	results: SavedFilterResult[],
 ): Promise<SavedFilterSummary[]> {
 	const { source } = pair;
 	const needed = new Set(refs);
@@ -617,11 +621,18 @@ async function fetchReferencedSourceFilters(
 				await fetchSavedFilter(source.apiKey, source.appKey, id, source.site),
 			);
 		} catch (error) {
+			const message = formatAxiosError(error);
 			stats.skipped++;
 			stats.failures.push({
 				savedFilterId: id,
 				name: id,
-				error: formatAxiosError(error),
+				error: message,
+			});
+			results.push({
+				status: 'failed',
+				sourceId: id,
+				sourceName: id,
+				details: `Could not read the source saved filter: ${message}`,
 			});
 		}
 	}
@@ -666,7 +677,9 @@ export async function migrateDatadogSavedFilters(params: {
 		skipped: 0,
 		failures: [],
 	};
-	if (refs.length === 0) return { savedFilterIdMap, stats, dryRunRequests };
+	const results: SavedFilterResult[] = [];
+	if (refs.length === 0)
+		return { savedFilterIdMap, stats, results, dryRunRequests };
 
 	const loadSpinner = createSpinner(
 		`Loading ${refs.length} referenced saved filter(s)…`,
@@ -675,7 +688,7 @@ export async function migrateDatadogSavedFilters(params: {
 	let targetFilters: SavedFilterSummary[];
 	try {
 		[sourceFilters, targetFilters] = await Promise.all([
-			fetchReferencedSourceFilters(pair, refs, stats),
+			fetchReferencedSourceFilters(pair, refs, stats, results),
 			fetchAllSavedFilters(target.apiKey, target.appKey, {}, target.site),
 		]);
 		loadSpinner.succeed(
@@ -714,6 +727,21 @@ export async function migrateDatadogSavedFilters(params: {
 	const usedNames = new Set(targetFilters.map((filter) => filter.name));
 	let placeholderIndex = 0;
 
+	const resultSource = (source: SavedFilterSummary) => ({
+		sourceId: source.id,
+		sourceName: source.name,
+	});
+	const noRulesResult = (source: SavedFilterSummary): SavedFilterResult => ({
+		...resultSource(source),
+		status: 'skipped',
+		details: 'Source saved filter has no targeting rules',
+	});
+	const noNameResult = (source: SavedFilterSummary): SavedFilterResult => ({
+		...resultSource(source),
+		status: 'skipped',
+		details: 'No available saved filter name in the target org',
+	});
+
 	for (const source of plan.pending) {
 		let namePrefix: string | undefined;
 		const adoptTarget = resolution.adopt.get(source.id);
@@ -723,8 +751,16 @@ export async function migrateDatadogSavedFilters(params: {
 					`Skipped saved filter "${source.name}" — no targeting rules`,
 				);
 				stats.skipped++;
+				results.push(noRulesResult(source));
 				continue;
 			}
+			const adoptedResult: SavedFilterResult = {
+				...resultSource(source),
+				status: 'reused',
+				datadogName: adoptTarget.name,
+				datadogId: adoptTarget.id,
+				details: `${dryRun ? 'Would adopt' : 'Adopted'} the existing same-name saved filter in the target org`,
+			};
 			const request = buildSavedFilterRequest(
 				source,
 				adoptTarget.name,
@@ -734,6 +770,7 @@ export async function migrateDatadogSavedFilters(params: {
 				dryRunRequests.push(dryRunPut(adoptTarget.id, request));
 				savedFilterIdMap.set(source.id, adoptTarget.id);
 				stats.adopted++;
+				results.push(adoptedResult);
 				continue;
 			}
 			try {
@@ -746,6 +783,7 @@ export async function migrateDatadogSavedFilters(params: {
 				);
 				savedFilterIdMap.set(source.id, adoptTarget.id);
 				stats.adopted++;
+				results.push(adoptedResult);
 			} catch (error) {
 				const message = formatAxiosError(error);
 				writeSpinner.warn(
@@ -756,6 +794,11 @@ export async function migrateDatadogSavedFilters(params: {
 					name: source.name,
 					error: message,
 				});
+				results.push({
+					...adoptedResult,
+					status: 'failed',
+					details: `Failed to adopt the existing same-name saved filter: ${message}`,
+				});
 			}
 			continue;
 		}
@@ -765,6 +808,12 @@ export async function migrateDatadogSavedFilters(params: {
 					`Skipped saved filter "${source.name}" — name conflict in the target org`,
 				);
 				stats.skipped++;
+				results.push({
+					...resultSource(source),
+					status: 'skipped',
+					details:
+						'Name conflicts with an existing saved filter in the target org',
+				});
 				continue;
 			}
 			namePrefix = resolution.fallback.prefix;
@@ -775,6 +824,7 @@ export async function migrateDatadogSavedFilters(params: {
 				`Skipped saved filter "${source.name}" — no available name in the target org`,
 			);
 			stats.skipped++;
+			results.push(noNameResult(source));
 			continue;
 		}
 		if ((source.targeting_rules ?? []).length === 0) {
@@ -782,8 +832,12 @@ export async function migrateDatadogSavedFilters(params: {
 				`Skipped saved filter "${source.name}" — no targeting rules`,
 			);
 			stats.skipped++;
+			results.push(noRulesResult(source));
 			continue;
 		}
+		const prefixNote = namePrefix
+			? { details: `Prefix "${namePrefix}" added to avoid a name conflict` }
+			: {};
 		const request = buildSavedFilterRequest(
 			source,
 			name,
@@ -802,6 +856,12 @@ export async function migrateDatadogSavedFilters(params: {
 			);
 			usedNames.add(name);
 			stats.created++;
+			results.push({
+				...resultSource(source),
+				status: 'created',
+				datadogName: name,
+				...prefixNote,
+			});
 			continue;
 		}
 		try {
@@ -814,6 +874,13 @@ export async function migrateDatadogSavedFilters(params: {
 			savedFilterIdMap.set(source.id, id);
 			usedNames.add(name);
 			stats.created++;
+			results.push({
+				...resultSource(source),
+				status: 'created',
+				datadogName: name,
+				datadogId: id,
+				...prefixNote,
+			});
 		} catch (error) {
 			const message = formatAxiosError(error);
 			writeSpinner.warn(
@@ -824,6 +891,12 @@ export async function migrateDatadogSavedFilters(params: {
 				name: source.name,
 				error: message,
 			});
+			results.push({
+				...resultSource(source),
+				status: 'failed',
+				datadogName: name,
+				details: `Failed to create saved filter: ${message}`,
+			});
 		}
 	}
 
@@ -833,8 +906,18 @@ export async function migrateDatadogSavedFilters(params: {
 		const name = renderDatadogSavedFilterName(source.name, namePrefix);
 		if (name === null || (source.targeting_rules ?? []).length === 0) {
 			stats.skipped++;
+			results.push(
+				name === null ? noNameResult(source) : noRulesResult(source),
+			);
 			continue;
 		}
+		const reusedResult: SavedFilterResult = {
+			...resultSource(source),
+			status: 'reused',
+			datadogName: name,
+			datadogId: existing.id,
+			details: `Existing saved filter ${dryRun ? 'would be updated' : 'updated'} to match the source saved filter`,
+		};
 		const request = buildSavedFilterRequest(
 			source,
 			name,
@@ -845,6 +928,7 @@ export async function migrateDatadogSavedFilters(params: {
 			dryRunRequests.push(dryRunPut(existing.id, request));
 			savedFilterIdMap.set(source.id, existing.id);
 			stats.updated++;
+			results.push(reusedResult);
 			continue;
 		}
 		try {
@@ -859,6 +943,7 @@ export async function migrateDatadogSavedFilters(params: {
 			// Otherwise dependent flags would be migrated using stale targeting.
 			savedFilterIdMap.set(source.id, existing.id);
 			stats.updated++;
+			results.push(reusedResult);
 		} catch (error) {
 			const message = formatAxiosError(error);
 			writeSpinner.warn(
@@ -868,6 +953,11 @@ export async function migrateDatadogSavedFilters(params: {
 				savedFilterId: source.id,
 				name: source.name,
 				error: message,
+			});
+			results.push({
+				...reusedResult,
+				status: 'failed',
+				details: `Failed to update existing saved filter: ${message}`,
 			});
 		}
 	}
@@ -881,5 +971,5 @@ export async function migrateDatadogSavedFilters(params: {
 	writeSpinner.succeed(
 		`${createdVerb} ${stats.created} saved filter(s) (${stats.reused} reused, ${stats.updated} ${updatedVerb}${adoptedLabel}, ${stats.skipped} skipped)`,
 	);
-	return { savedFilterIdMap, stats, dryRunRequests };
+	return { savedFilterIdMap, stats, results, dryRunRequests };
 }
