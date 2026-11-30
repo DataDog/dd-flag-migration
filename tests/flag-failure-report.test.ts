@@ -1325,6 +1325,94 @@ describe('flag-level migration failures', () => {
 		expect(process.exitCode).toBe(1);
 	});
 
+	const switchbackAllocation = {
+		id: 998,
+		key: 'switchback',
+		name: 'Switchback',
+		environment_id: 100,
+		type: 'SWITCHBACK',
+		enabled: true,
+		percent_exposure: 1,
+		is_default: false,
+		variation_weight: [{ id: 4998, variation_id: 10, weight: 100 }],
+		targeting_rules: [],
+	};
+
+	it.each([
+		[
+			'a SWITCHBACK targeting filter',
+			(flag: EppoFlag) => {
+				flag.allocations?.push({ ...switchbackAllocation });
+			},
+			'failed',
+			'Flag "flag-with-bad-variant" (Production): targeting filter "Holdout" uses audience "Empty", which could not be migrated as a saved filter: Audience has no targeting rules. Also skipped otherwise: SWITCHBACK targeting not supported',
+		],
+		[
+			'the BANDIT type',
+			(flag: EppoFlag) => {
+				flag.type = 'BANDIT';
+			},
+			'skipped',
+			'BANDIT flags not supported',
+		],
+		[
+			'the LAYER type',
+			(flag: EppoFlag) => {
+				flag.type = 'LAYER';
+			},
+			'skipped',
+			'LAYER flags not supported',
+		],
+		[
+			'the unavailable audience only on its SWITCHBACK targeting filter',
+			(flag: EppoFlag) => {
+				const holdout = flag.allocations?.find((a) => a.key === 'holdout');
+				if (!holdout) throw new Error('Test flag is missing Holdout');
+				holdout.type = 'SWITCHBACK';
+			},
+			'skipped',
+			'SWITCHBACK targeting not supported',
+		],
+	])('handles an Eppo flag with an unavailable audience and %s', async (_label, configure, status, reason) => {
+		const flag = eppoFlagWithAudienceFilter();
+		configure(flag);
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/feature-flags`).reply(200, [flag]);
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/audiences`).reply(200, [
+			{
+				id: 8,
+				name: 'Empty',
+				description: '',
+				targeting_rules: [],
+				is_archived: false,
+			},
+		]);
+		mockDatadogForEppoNewFlag();
+
+		await runEppoMigration('dd-api-key', 'dd-app-key', DD_SITE, false, {
+			nonInteractive: {
+				envMap: [['Production', 'Production']],
+				flagKeys: [flag.key],
+			},
+			doExport: false,
+		});
+
+		const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+			typeof parseLastJsonOutput
+		> & { skippedFlags?: Array<{ key: string; reason: string }> };
+		if (status === 'failed') {
+			expect(report.summary).toMatchObject({ errored: 1, skipped: 0 });
+			expect(report.success).toBe(false);
+			expect(report.failures).toEqual([{ key: flag.key, error: reason }]);
+			expect(process.exitCode).toBe(1);
+		} else {
+			expect(report.summary).toMatchObject({ errored: 0, skipped: 1 });
+			expect(report.failures).toEqual([]);
+			expect(report.skippedFlags).toEqual([{ key: flag.key, reason }]);
+			expect(process.exitCode).toBeUndefined();
+		}
+		expect(flagWriteRequests()).toEqual([]);
+	});
+
 	it('reports Eppo audiences as failed when the audience phase fails', async () => {
 		const flag = eppoFlagWithAudienceFilter();
 		eppoMock.onGet(`${EPPO_BASE}/api/v1/feature-flags`).reply(200, [flag]);
@@ -1821,6 +1909,124 @@ describe('flag-level migration failures', () => {
 			expect(
 				ddMock.history.post.filter((r) => r.url?.includes('/environments/')),
 			).toHaveLength(0);
+		});
+
+		it.each([
+			false,
+			true,
+		])('fails a flag that also uses unsupported targeting when a segment blocks it (dryRun=%s)', async (dryRun) => {
+			const flag = ldFlag();
+			const production = flag.environments?.production;
+			if (!production) throw new Error('Test flag is missing production');
+			production.rules = [bigSegmentRule, bucketedSplitRule] as never;
+			mockLaunchDarklyNewFlag(flag);
+			ldMock
+				.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
+				.reply(200, {
+					items: [
+						{
+							key: 'synced-power-users',
+							name: 'Power users',
+							unbounded: true,
+							_external: 'hightouch',
+						},
+					],
+				});
+			ddMock
+				.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+				.reply(200, { data: [], meta: { total: 0 } });
+
+			await runLaunchDarklyMigration(
+				'dd-api-key',
+				'dd-app-key',
+				DD_SITE,
+				dryRun,
+				{
+					nonInteractive: {
+						projectKey: 'proj',
+						envMap: [['production', 'Production']],
+						flagKeys: [flag.key],
+					},
+					doExport: false,
+				},
+			);
+
+			const report = parseLastJsonOutput(stdoutWrites);
+			expect(report.summary).toMatchObject({
+				created: 0,
+				skipped: 0,
+				errored: 1,
+			});
+			expect(report.success).toBe(false);
+			expect(report.failures).toEqual([
+				{
+					key: flag.key,
+					error:
+						'Rule uses not in segment "synced-power-users", which could not be migrated as a saved filter: Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter (env: production)' +
+						'; also skipped otherwise: Rule 2 in production splits traffic by "visitor_id", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by the user key in LaunchDarkly, or migrate this flag manually',
+				},
+			]);
+			expect(process.exitCode).toBe(1);
+			if (dryRun) expect(report.requests ?? []).toEqual([]);
+			expect(
+				ddMock.history.post.filter(
+					(r) => r.url === `${DD_BASE}/api/v2/feature-flags`,
+				),
+			).toHaveLength(0);
+		});
+
+		it.each([
+			false,
+			true,
+		])('skips an existing flag when its blocked segment is only in an inactive environment (dryRun=%s)', async (dryRun) => {
+			const flag = ldFlag();
+			const production = flag.environments?.production;
+			if (!production) throw new Error('Test flag is missing production');
+			production.rules = [bigSegmentRule] as never;
+			(flag.environments as Record<string, typeof production>).staging = {
+				...production,
+				on: true,
+				rules: [bucketedSplitRule] as never,
+				_environmentName: 'Staging',
+			};
+			mockExistingFlagSync(flag);
+
+			await runLaunchDarklyMigration(
+				'dd-api-key',
+				'dd-app-key',
+				DD_SITE,
+				dryRun,
+				{
+					nonInteractive: {
+						projectKey: 'proj',
+						envMap: [
+							['production', 'Production'],
+							['staging', 'Staging'],
+						],
+						flagKeys: [flag.key],
+					},
+					doExport: false,
+				},
+			);
+
+			const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+				typeof parseLastJsonOutput
+			> & { skippedFlags?: Array<{ key: string; reason: string }> };
+			expect(report.summary).toMatchObject({
+				synced: 0,
+				skipped: 1,
+				errored: 0,
+			});
+			expect(report.failures).toEqual([]);
+			expect(report.skippedFlags).toEqual([
+				{
+					key: flag.key,
+					reason: expect.stringContaining(
+						'Rule 1 in staging splits traffic by "visitor_id"',
+					),
+				},
+			]);
+			expect(process.exitCode).toBeUndefined();
 		});
 	});
 

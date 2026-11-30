@@ -234,7 +234,11 @@ describe('Datadog migration workflow', () => {
 			withStaging: boolean;
 			existing: boolean;
 			targetSavedFilterList?: number;
-			productionTargeting?: 'missing-saved-filter' | 'experiment';
+			productionTargeting?:
+				| 'missing-saved-filter'
+				| 'experiment'
+				| 'experiment-with-missing-saved-filter';
+			stagingTargeting?: 'experiment';
 		}) {
 			const { productionStatus, withStaging, existing } = options;
 			for (const [base, org] of [
@@ -262,8 +266,11 @@ describe('Datadog migration workflow', () => {
 						}),
 					],
 				});
+				const productionTargeting =
+					options.productionTargeting ?? 'missing-saved-filter';
 				const experimentTargeting =
-					options.productionTargeting === 'experiment';
+					productionTargeting !== 'missing-saved-filter';
+				const savedFilterTargeting = productionTargeting !== 'experiment';
 				const sourceTargeting =
 					org === 'source'
 						? [
@@ -271,11 +278,24 @@ describe('Datadog migration workflow', () => {
 									key: 'internal',
 									name: 'Internal',
 									type: 'FEATURE_GATE',
-									targeting_rules: experimentTargeting
-										? []
-										: [{ conditions: [{ saved_filter_id: 'source-missing' }] }],
+									targeting_rules: savedFilterTargeting
+										? [{ conditions: [{ saved_filter_id: 'source-missing' }] }]
+										: [],
 									variant_weights: [{ variant_id: 'source-on', value: 100 }],
 									...(experimentTargeting ? { experiment_id: 'exp-1' } : {}),
+								},
+							]
+						: [];
+				const stagingTargeting =
+					org === 'source' && options.stagingTargeting === 'experiment'
+						? [
+								{
+									key: 'beta',
+									name: 'Beta',
+									type: 'FEATURE_GATE',
+									targeting_rules: [],
+									variant_weights: [{ variant_id: 'source-on', value: 100 }],
+									experiment_id: 'exp-2',
 								},
 							]
 						: [];
@@ -299,7 +319,7 @@ describe('Datadog migration workflow', () => {
 								environment_id: `${org}-staging`,
 								status: 'ENABLED',
 								default_variant_id: `${org}-off`,
-								allocations: [],
+								allocations: stagingTargeting,
 							},
 						],
 					}),
@@ -456,6 +476,61 @@ describe('Datadog migration workflow', () => {
 					reason: expect.stringContaining('is linked to an experiment'),
 				},
 			]);
+		});
+
+		it.each([
+			false,
+			true,
+		])('fails a flag that also uses unsupported targeting when a saved filter blocks it (dryRun=%s)', async (dryRun) => {
+			const envMap = multiEnvInventory({
+				productionStatus: 'ENABLED',
+				withStaging: false,
+				existing: false,
+				productionTargeting: 'experiment-with-missing-saved-filter',
+			});
+			const report = await runWith(envMap, dryRun);
+			expect(report.summary).toMatchObject({
+				created: 0,
+				skipped: 0,
+				errored: 1,
+			});
+			expect(report.success).toBe(false);
+			expect(report.failures).toEqual([
+				{
+					key: 'config',
+					error: expect.stringMatching(
+						/^Saved filter source-missing could not be migrated.*; also skipped otherwise: Targeting filter "Internal" in Production is linked to an experiment$/,
+					),
+				},
+			]);
+			expect(process.exitCode).toBe(1);
+			expect(
+				writePaths(report, dryRun).filter((w) => !w.includes('/saved-filters')),
+			).toEqual([]);
+		});
+
+		it('skips an existing flag whose blocked saved filter is only in an inactive environment', async () => {
+			const envMap = multiEnvInventory({
+				productionStatus: 'DISABLED',
+				withStaging: true,
+				existing: true,
+				stagingTargeting: 'experiment',
+			});
+			const report = await runWith(envMap, false);
+			expect(report.summary).toMatchObject({
+				synced: 0,
+				skipped: 1,
+				errored: 0,
+			});
+			expect(report.failures).toEqual([]);
+			expect(report.skippedFlags).toEqual([
+				{
+					key: 'config',
+					reason:
+						'Targeting filter "Beta" in Staging is linked to an experiment',
+				},
+			]);
+			expect(process.exitCode).toBeUndefined();
 		});
 
 		it('records failed saved filter rows when the saved filter phase fails', async () => {

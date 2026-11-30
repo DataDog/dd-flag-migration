@@ -97,6 +97,7 @@ import {
 	existingFlagTargetingEnvs,
 	findProjectEditorRoleKeys,
 	findTeamsWithEditAccess,
+	findUnmigratedSegmentBlocker,
 	getEnvsToDisable,
 	getEnvsToEnable,
 	hasJsonArrayVariants,
@@ -1498,6 +1499,10 @@ async function executeMigration(
 				const isExistingFlag =
 					conflict.type === 'same_project' || conflict.type === 'manual';
 
+				const targetingEnvMapping = isExistingFlag
+					? existingFlagTargetingEnvMapping(flag, envMapping)
+					: envMapping;
+
 				// Check skip conditions
 				const skipResult = shouldSkipFlag(
 					flag,
@@ -1505,17 +1510,16 @@ async function executeMigration(
 						? existingFlagTargetingEnvs(flag, selectedEnvs)
 						: selectedEnvs,
 				);
-				if (skipResult.skip) {
-					doSkip(
-						flag.key,
-						`Skipped ${chalk.cyan(flag.key)} — ${skipResult.reason}`,
-						skipResult.reason ?? 'Unknown',
-					);
-					continue;
-				}
+				let unsupported: { reason: string; message: string } | undefined =
+					skipResult.skip
+						? {
+								reason: skipResult.reason ?? 'Unknown',
+								message: `Skipped ${chalk.cyan(flag.key)} — ${skipResult.reason}`,
+							}
+						: undefined;
 
 				// Check progressive rollout status via releases API
-				if (skipResult.hasProgressiveRollout) {
+				if (!unsupported && skipResult.hasProgressiveRollout) {
 					try {
 						const release = await fetchFlagRelease(
 							ldApiKey,
@@ -1523,22 +1527,41 @@ async function executeMigration(
 							flag.key,
 						);
 						if (release && isReleaseInProgress(release)) {
-							doSkip(
-								flag.key,
-								`Skipped ${chalk.cyan(flag.key)} — progressive rollout is in progress`,
-								'Progressive rollout is in progress',
-							);
-							continue;
+							unsupported = {
+								reason: 'Progressive rollout is in progress',
+								message: `Skipped ${chalk.cyan(flag.key)} — progressive rollout is in progress`,
+							};
 						}
 						// Release is complete or not found — safe to migrate
 					} catch (_err) {
-						doSkip(
-							flag.key,
-							`Skipped ${chalk.cyan(flag.key)} — failed to check progressive rollout status`,
-							'Failed to check progressive rollout status',
-						);
-						continue;
+						unsupported = {
+							reason: 'Failed to check progressive rollout status',
+							message: `Skipped ${chalk.cyan(flag.key)} — failed to check progressive rollout status`,
+						};
 					}
+				}
+
+				if (unsupported) {
+					// A saved filter failure takes precedence over unsupported
+					// targeting, so the run reports it and exits non-zero.
+					const savedFilterBlocker = flag.archived
+						? undefined
+						: findUnmigratedSegmentBlocker(
+								flag,
+								targetingEnvMapping,
+								savedFilterLookup,
+								segmentConstantLookup,
+								unmigratedSegmentReasons,
+							);
+					if (savedFilterBlocker) {
+						doFail(
+							flag.key,
+							`${savedFilterBlocker}; also skipped otherwise: ${unsupported.reason}`,
+						);
+					} else {
+						doSkip(flag.key, unsupported.message, unsupported.reason);
+					}
+					continue;
 				}
 
 				if (skipResult.warn) {
@@ -1576,9 +1599,7 @@ async function executeMigration(
 				);
 				const allocationsResult = buildAllocations(
 					flag,
-					isExistingFlag
-						? existingFlagTargetingEnvMapping(flag, envMapping)
-						: envMapping,
+					targetingEnvMapping,
 					savedFilterLookup,
 					segmentConstantLookup,
 					defaultVariantKeyPerEnv,

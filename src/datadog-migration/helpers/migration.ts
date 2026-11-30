@@ -418,6 +418,55 @@ export interface UnmigratedSavedFilter {
 	reason: string;
 }
 
+function unmigratedSavedFilterReason(
+	savedFilterId: string,
+	unmigratedSavedFilters: ReadonlyMap<string, UnmigratedSavedFilter>,
+): string {
+	const issue = unmigratedSavedFilters.get(savedFilterId);
+	const label =
+		issue && issue.name !== savedFilterId
+			? `Saved filter "${issue.name}" (${savedFilterId})`
+			: `Saved filter ${savedFilterId}`;
+	return issue
+		? `${label} could not be migrated: ${issue.reason}`
+		: `${label} could not be migrated`;
+}
+
+/**
+ * The first saved filter without a target saved filter that targeting in
+ * `envMapping` references, worded as `buildDatadogAllocations` reports it. A
+ * flag skipped for unsupported targeting is checked with this so the saved
+ * filter failure takes precedence.
+ */
+export function findUnmigratedSavedFilterBlocker(
+	detail: DatadogStatusFlagDetail,
+	envMapping: EnvironmentMappingInput<string>,
+	savedFilterIdMap: ReadonlyMap<string, string> = new Map(),
+	unmigratedSavedFilters: ReadonlyMap<
+		string,
+		UnmigratedSavedFilter
+	> = new Map(),
+): string | undefined {
+	for (const [sourceEnvironmentId, mapped] of envMapping) {
+		if (mappedDatadogEnvironments(mapped).length === 0) continue;
+		const environment = detail.environments.find(
+			(candidate) => candidate.environmentId === sourceEnvironmentId,
+		);
+		if (!environment) continue;
+		for (const allocation of liveAllocations(environment)) {
+			for (const rule of allocation.targeting_rules ?? []) {
+				for (const condition of rule.conditions ?? []) {
+					const id = condition.saved_filter_id;
+					if (id && !savedFilterIdMap.has(id)) {
+						return unmigratedSavedFilterReason(id, unmigratedSavedFilters);
+					}
+				}
+			}
+		}
+	}
+	return undefined;
+}
+
 /**
  * `unmigratedSavedFilter` marks targeting that references a saved filter that
  * was not copied; the migration reports it as a failure, since the flag needs
@@ -466,18 +515,11 @@ export function buildDatadogAllocations(
 						if (condition.saved_filter_id) {
 							const targetId = savedFilterIdMap.get(condition.saved_filter_id);
 							if (targetId === undefined) {
-								const issue = unmigratedSavedFilters.get(
-									condition.saved_filter_id,
-								);
-								const id = condition.saved_filter_id;
-								const label =
-									issue && issue.name !== id
-										? `Saved filter "${issue.name}" (${id})`
-										: `Saved filter ${id}`;
 								return {
-									flagSkip: issue
-										? `${label} could not be migrated: ${issue.reason}`
-										: `${label} could not be migrated`,
+									flagSkip: unmigratedSavedFilterReason(
+										condition.saved_filter_id,
+										unmigratedSavedFilters,
+									),
 									unmigratedSavedFilter: true,
 								};
 							}

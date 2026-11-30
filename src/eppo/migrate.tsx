@@ -924,11 +924,33 @@ async function confirmMigration(
 					continue;
 				}
 				if ((flag.allocations ?? []).some((a) => a.type === 'SWITCHBACK')) {
-					doSkip(
-						flag.key,
-						`Skipped ${chalk.cyan(flag.key)} — SWITCHBACK targeting not supported`,
-						'SWITCHBACK targeting not supported',
+					// A saved filter failure takes precedence over unsupported
+					// targeting, so the run reports it and exits non-zero. SWITCHBACK
+					// targeting filters are never migrated, so they don't count.
+					const audienceBlockers = findEppoAudienceBlockers(
+						{
+							...flag,
+							allocations: (flag.allocations ?? []).filter(
+								(a) => a.type !== 'SWITCHBACK',
+							),
+						},
+						envMapping,
+						savedFilterLookup,
+						unmigratedAudiences,
+						audienceMigrationError,
 					);
+					if (audienceBlockers.length > 0) {
+						doFail(
+							flag.key,
+							`${audienceBlockers.join(' ')} Also skipped otherwise: SWITCHBACK targeting not supported`,
+						);
+					} else {
+						doSkip(
+							flag.key,
+							`Skipped ${chalk.cyan(flag.key)} — SWITCHBACK targeting not supported`,
+							'SWITCHBACK targeting not supported',
+						);
+					}
 					continue;
 				}
 				const isJsonFlag = flag.variation_type === 'JSON';

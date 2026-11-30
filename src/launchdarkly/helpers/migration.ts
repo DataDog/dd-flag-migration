@@ -777,6 +777,52 @@ export function buildAllocations(
 }
 
 /**
+ * The first segment without a saved filter that enabled rules in `envMapping`
+ * use, worded as `buildAllocations` reports it. A flag skipped for unsupported
+ * targeting is checked with this so the saved filter failure takes precedence.
+ * A rule that can never match (`is in` a match-none segment) is ignored, as
+ * `buildTargetingRules` drops it.
+ */
+export function findUnmigratedSegmentBlocker(
+	flag: LDFlag,
+	envMapping: EnvironmentMappingInput<string>,
+	savedFilterLookup: Map<string, string> = new Map(),
+	segmentConstantLookup: Map<string, boolean> = new Map(),
+	unmigratedSegmentReasons: ReadonlyMap<string, string> = new Map(),
+): string | undefined {
+	for (const [ldEnvKey, mappedEnvironments] of envMapping) {
+		const envConfig = flag.environments?.[ldEnvKey];
+		if (!envConfig) continue;
+		if (mappedDatadogEnvironments(mappedEnvironments).length === 0) continue;
+
+		for (const rule of envConfig.rules) {
+			if (rule.disabled) continue;
+			let blocker: string | undefined;
+			let neverMatches = false;
+			for (const clause of rule.clauses) {
+				if (clause.op !== 'segmentMatch') continue;
+				const res = resolveSegmentMatch(
+					clause,
+					ldEnvKey,
+					savedFilterLookup,
+					segmentConstantLookup,
+					unmigratedSegmentReasons,
+				);
+				if ('match' in res && !res.match) {
+					neverMatches = true;
+					break;
+				}
+				if ('skip' in res && res.unmigratedSavedFilter) blocker ??= res.skip;
+			}
+			if (blocker !== undefined && !neverMatches) {
+				return `${blocker} (env: ${ldEnvKey})`;
+			}
+		}
+	}
+	return undefined;
+}
+
+/**
  * Remap allocation key prefixes from the original LD flag key to the resolved
  * Datadog flag key. This keeps allocation keys consistent with the flag key
  * when a prefix or custom key was applied during conflict resolution.

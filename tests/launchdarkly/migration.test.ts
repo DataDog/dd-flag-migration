@@ -16,6 +16,7 @@ import {
 	buildVariants,
 	findProjectEditorRoleKeys,
 	findTeamsWithEditAccess,
+	findUnmigratedSegmentBlocker,
 	getEnvsToDisable,
 	getEnvsToEnable,
 	mapFlagType,
@@ -2879,5 +2880,78 @@ describe('buildAllocations — unmigrated segments block the flag', () => {
 			flagSkip: `Rule uses ${label} "synced-power-users", which could not be migrated as a saved filter: Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter (env: production)`,
 			unmigratedSavedFilter: true,
 		});
+	});
+});
+
+describe('findUnmigratedSegmentBlocker', () => {
+	const bigSegmentReason =
+		'Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter';
+
+	function segmentClause(id: string, segmentKey: string, negate = false) {
+		return makeClause({
+			_id: id,
+			op: 'segmentMatch',
+			attribute: 'segmentMatch',
+			values: [segmentKey],
+			negate,
+		});
+	}
+
+	function blocker(rules: LDRule[]): string | undefined {
+		return findUnmigratedSegmentBlocker(
+			productionFlag({ rules }),
+			new Map([['production', ddProd]]),
+			new Map(),
+			new Map([['empty-segment:production:false', false]]),
+			new Map([['synced-power-users:production:true', bigSegmentReason]]),
+		);
+	}
+
+	it('reports a big segment in a rule that also uses an unsupported operator', () => {
+		expect(
+			blocker([
+				{
+					_id: 'r1',
+					clauses: [
+						makeClause({ op: 'before', attribute: 'signup', values: [0] }),
+						segmentClause('c2', 'synced-power-users', true),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+			]),
+		).toBe(
+			`Rule uses not in segment "synced-power-users", which could not be migrated as a saved filter: ${bigSegmentReason} (env: production)`,
+		);
+	});
+
+	it('ignores a rule that can never match because it is in a match-none segment', () => {
+		expect(
+			blocker([
+				{
+					_id: 'r1',
+					clauses: [
+						segmentClause('c1', 'synced-power-users', true),
+						segmentClause('c2', 'empty-segment'),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+			]),
+		).toBeUndefined();
+	});
+
+	it('ignores disabled rules', () => {
+		expect(
+			blocker([
+				{
+					_id: 'r1',
+					disabled: true,
+					clauses: [segmentClause('c1', 'synced-power-users', true)],
+					trackEvents: false,
+					variation: 0,
+				},
+			]),
+		).toBeUndefined();
 	});
 });

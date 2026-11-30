@@ -247,13 +247,14 @@ Some LaunchDarkly features have no direct equivalent in Datadog. The tool handle
 |---|---|
 | Date targeting (`before` / `after` operators) | Date-based targeting conditions have no equivalent in Datadog targeting filters. Flags whose migrated targeting uses these operators are skipped. |
 | Archived flags | Archived flags are excluded from the migration entirely. |
+| Progressive rollouts that are still running | The tool doesn't migrate a flag while its LaunchDarkly release is in progress. Flags whose release is in progress, or whose release status can't be checked, are skipped. |
 | Percentage rollouts bucketed by an attribute other than the user key (`bucketBy`), or by a context kind other than `user` | Datadog buckets subjects by their targeting key, so subjects would get different variations. Flags with such a split in a migrated environment are skipped. A rollout without a context kind treats `bucketBy` as a literal attribute name, so `bucketBy: "/key"` is skipped too. Rollouts that serve a single variation are not affected. |
 
 ### Flags that fail migration
 
 A flag fails with a reason, and nothing is written for it, when its targeting depends on a segment that couldn't be migrated as a saved filter. Dropping the condition would widen the rule (`is in`) or invert it (`is not in`). The flag's reason names the segment, and the **Saved Filters** tab of the migration report explains why it wasn't migrated. In non-interactive mode the run exits with code 1.
 
-New flags are checked in every mapped environment. When you re-migrate a flag that already exists in Datadog, only environments that are on in LaunchDarkly get their targeting rewritten, so only their targeting can fail or skip the flag. Environments that are off are still disabled in Datadog. Disabled rules are not migrated, so they don't skip or fail a flag. A flag that is also [skipped](#flags-that-are-skipped) for an unsupported feature is reported as skipped instead, and does not change the exit code.
+New flags are checked in every mapped environment. When you re-migrate a flag that already exists in Datadog, only environments that are on in LaunchDarkly get their targeting rewritten, so only their targeting can fail or skip the flag. Environments that are off are still disabled in Datadog. Disabled rules are not migrated, so they don't skip or fail a flag. A segment failure takes precedence over [unsupported targeting](#flags-that-are-skipped): a flag that would otherwise be skipped for it fails, its reason names the segment and the unsupported targeting, and a non-interactive run exits with code 1.
 
 | Case | How to fix it |
 |---|---|

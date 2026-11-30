@@ -76,6 +76,7 @@ import {
 	discoverSavedFilterRefs,
 	existingFlagTargetingEnvMapping,
 	findTargetFlag,
+	findUnmigratedSavedFilterBlocker,
 	getDatadogEnvsToDisable,
 	getDatadogEnvsToEnable,
 	planDatadogVariantSync,
@@ -991,7 +992,22 @@ async function executeDatadogMigration(
 					sourceEnvironmentNames,
 				);
 				if (unsupported) {
-					doSkip(flag.key, unsupported);
+					// A saved filter failure takes precedence over unsupported
+					// targeting, so the run reports it and exits non-zero.
+					const savedFilterBlocker = findUnmigratedSavedFilterBlocker(
+						detail,
+						targetingEnvMapping,
+						savedFilterIdMap,
+						unmigratedSavedFilters,
+					);
+					if (savedFilterBlocker) {
+						doFail(
+							flag.key,
+							`${savedFilterBlocker}; also skipped otherwise: ${unsupported}`,
+						);
+					} else {
+						doSkip(flag.key, unsupported);
+					}
 					continue;
 				}
 				const built = buildDatadogAllocations(
