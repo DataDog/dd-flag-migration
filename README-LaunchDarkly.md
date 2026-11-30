@@ -41,7 +41,7 @@ When migrating from LaunchDarkly, the [general migration workflow](README.md#ste
 4. **Select flags** — existing Datadog flags are marked with a checkmark. Selected flags are updated from LaunchDarkly, including their targeting in mapped environments where the source flag is enabled
 5. **Choose a distribution channel** — keep each flag's current channel automatically, or explicitly use Client, Server, or All for every selected flag
 
-The tool translates LaunchDarkly targeting rules, individual user targets, percentage rollouts, and fallthrough variations into equivalent Datadog targeting filters. Before migrating flags, the tool runs a segment migration phase that converts referenced LaunchDarkly segments into Datadog saved filters and substitutes them into targeting rules. Flags that use unsupported operators (`before`, `after`) are automatically skipped with an explanation. Flags with prerequisites are migrated with a warning, since Datadog does not enforce prerequisites.
+The tool translates LaunchDarkly targeting rules, individual user targets, percentage rollouts, and fallthrough variations into equivalent Datadog targeting filters. Before migrating flags, the tool runs a segment migration phase that converts referenced LaunchDarkly segments into Datadog saved filters and substitutes them into targeting rules. Flags that use unsupported operators (`before`, `after`) or split rollouts that Datadog can't bucket the same way are automatically skipped with an explanation, and flags whose targeting uses a segment that couldn't be migrated fail (see [Unsupported features](#unsupported-features)). Flags with prerequisites are migrated with a warning, since Datadog does not enforce prerequisites.
 
 In **Auto** distribution-channel mode, existing flags keep their current channel and new flags use Datadog's default. Semantic-version targeting is supported by both client and server SDKs, so it does not change the channel. Explicit Client, Server, and All modes set the corresponding channel on every selected flag.
 
@@ -253,7 +253,7 @@ Some LaunchDarkly features have no direct equivalent in Datadog. The tool handle
 
 A flag fails with a reason, and nothing is written for it, when its targeting depends on a segment that couldn't be migrated as a saved filter. Dropping the condition would widen the rule (`is in`) or invert it (`is not in`). The flag's reason names the segment, and the **Saved Filters** tab of the migration report explains why it wasn't migrated. In non-interactive mode the run exits with code 1.
 
-When you re-migrate a flag that already exists in Datadog, only environments that are on in LaunchDarkly get their targeting rewritten, so only their targeting can fail or skip the flag. Environments that are off are still disabled in Datadog.
+New flags are checked in every mapped environment. When you re-migrate a flag that already exists in Datadog, only environments that are on in LaunchDarkly get their targeting rewritten, so only their targeting can fail or skip the flag. Environments that are off are still disabled in Datadog. Disabled rules are not migrated, so they don't skip or fail a flag. A flag that is also [skipped](#flags-that-are-skipped) for an unsupported feature is reported as skipped instead, and does not change the exit code.
 
 | Case | How to fix it |
 |---|---|
@@ -261,7 +261,7 @@ When you re-migrate a flag that already exists in Datadog, only environments tha
 | Deleted or missing segments | Remove the reference from the flag in LaunchDarkly. |
 | Segments that use multi-context membership or nested segments, or whose `is not in` form would need too many targeting rules | Simplify the segment in LaunchDarkly, or migrate the flag manually. |
 | Saved filter name conflicts that were skipped | Re-run and choose to add a prefix. |
-| The segment couldn't be read from LaunchDarkly | Fix the error shown on the **Saved Filters** tab (for example, the API key's access to that environment) and re-run the migration. Only flags whose migrated targeting uses a segment from that environment fail. |
+| The segment couldn't be read from LaunchDarkly | Fix the error shown on the **Saved Filters** tab (for example, the API key's access to that environment) and re-run the migration. Only flags whose migrated targeting uses a segment that couldn't be read fail; segments that were read in that environment stay usable. |
 | The saved filter couldn't be created or updated | Fix the error shown on the **Saved Filters** tab and re-run the migration. |
 
 ### Flags that are migrated with adjustments

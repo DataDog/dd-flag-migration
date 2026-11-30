@@ -1331,4 +1331,83 @@ describe('segments that cannot be migrated block dependent flags', () => {
 		]);
 		expect(result.unmigratedReasons.get('seg:prod:false')).toBe(details);
 	});
+
+	it.each([
+		false,
+		true,
+	])('keeps a missing segment skipped when a later read in its environment fails (dryRun=%s)', async (dryRun) => {
+		ldMock.onGet(`${segmentsUrl}?limit=50`).reply(200, { items: [] });
+		ldMock.onGet(`${segmentsUrl}/seg-a`).reply(404, { message: 'Not found' });
+		ldMock
+			.onGet(`${segmentsUrl}/seg-b`)
+			.reply(403, { message: 'Access denied' });
+		ddMock.onGet(savedFiltersUrl).reply(200, { data: [], meta: { total: 0 } });
+		const flagA = makeFlag('flag-a', 'prod', [
+			makeClause({ op: 'segmentMatch', values: ['seg-a'] }),
+		]);
+		const flagB = makeFlag('flag-b', 'prod', [
+			makeClause({ op: 'segmentMatch', values: ['seg-b'], negate: true }),
+		]);
+		const params = {
+			ldApiKey: 'test-ld-key',
+			projectKey: 'project',
+			selectedFlags: [flagA, flagB],
+			envMapping: new Map([['prod', ddProd]]),
+		};
+
+		const result = dryRun
+			? await planDryRunSegments(params)
+			: await migrateSegments({
+					...params,
+					ddApiKey: 'test-dd-key',
+					ddAppKey: 'test-dd-app-key',
+					ddSite: 'datadoghq.com',
+				});
+
+		const notFound = 'Segment not found in the LaunchDarkly environment';
+		const readError = expect.stringMatching(
+			/^Failed to read the segment from LaunchDarkly: .*403/,
+		);
+		expect(result.results).toEqual([
+			{
+				status: 'skipped',
+				sourceId: 'seg-a',
+				sourceName: 'seg-a',
+				environment: 'prod',
+				negated: false,
+				details: notFound,
+			},
+			{
+				status: 'failed',
+				sourceId: 'seg-b',
+				sourceName: 'seg-b',
+				environment: 'prod',
+				negated: true,
+				details: readError,
+			},
+		]);
+		expect(result.stats.skipped).toBe(1);
+		expect(result.stats.failures).toEqual([
+			{ segmentKey: 'seg-b', envKey: 'prod', error: expect.any(String) },
+		]);
+
+		const flagReason = (flag: LDFlag) =>
+			buildTargetingRules(
+				flag.environments?.prod?.rules[0].clauses ?? [],
+				'prod',
+				result.savedFilterLookup,
+				result.segmentConstantLookup,
+				result.unmigratedReasons,
+			);
+		expect(flagReason(flagA)).toEqual({
+			flagSkip: `Rule uses segment "seg-a", which could not be migrated as a saved filter: ${notFound}`,
+			unmigratedSavedFilter: true,
+		});
+		expect(flagReason(flagB)).toEqual({
+			flagSkip: expect.stringMatching(
+				/^Rule uses not in segment "seg-b", which could not be migrated as a saved filter: Failed to read the segment from LaunchDarkly: .*403/,
+			),
+			unmigratedSavedFilter: true,
+		});
+	});
 });

@@ -1900,6 +1900,105 @@ describe('flag-level migration failures', () => {
 		expect(process.exitCode).toBe(1);
 	});
 
+	describe('LaunchDarkly saved filter phase failures', () => {
+		function segmentFlag() {
+			const flag = ldFlag();
+			const production = flag.environments?.production;
+			if (!production) throw new Error('Test flag is missing production');
+			production.rules = [
+				{
+					_id: 'r1',
+					variation: 0,
+					trackEvents: false,
+					clauses: [
+						{
+							_id: 'c1',
+							attribute: 'segmentMatch',
+							op: 'segmentMatch',
+							values: ['beta-users'],
+							contextKind: 'user',
+							negate: false,
+						},
+					],
+				},
+			];
+			return flag;
+		}
+
+		async function runAndExpectPhaseFailure(dryRun: boolean) {
+			const flag = segmentFlag();
+			await runLaunchDarklyMigration(
+				'dd-api-key',
+				'dd-app-key',
+				DD_SITE,
+				dryRun,
+				{
+					nonInteractive: {
+						projectKey: 'proj',
+						envMap: [['production', 'Production']],
+						flagKeys: [flag.key],
+					},
+					doExport: false,
+				},
+			);
+
+			const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+				typeof parseLastJsonOutput
+			> & { savedFilters?: Array<Record<string, unknown>> };
+			expect(report.summary).toMatchObject({ created: 0, errored: 1 });
+			expect(report.success).toBe(false);
+			expect(report.failures).toEqual([
+				{
+					key: flag.key,
+					error: expect.stringMatching(
+						/^Rule uses segment "beta-users", which could not be migrated as a saved filter: Segment migration failed: /,
+					),
+				},
+			]);
+			if (dryRun) {
+				expect(report.requests).toEqual([]);
+			} else {
+				expect([...ddMock.history.post, ...ddMock.history.put]).toEqual([]);
+			}
+			expect(report.savedFilters).toEqual([
+				expect.objectContaining({
+					status: 'failed',
+					sourceId: 'beta-users',
+					environment: 'production',
+					negated: false,
+					details: expect.stringMatching(/^Segment migration failed: /),
+				}),
+			]);
+			expect(process.exitCode).toBe(1);
+		}
+
+		it('fails dependent flags when dry-run segment planning fails', async () => {
+			mockLaunchDarklyNewFlag(segmentFlag());
+			// A rule without clauses makes the planner throw after the read.
+			ldMock
+				.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
+				.reply(200, {
+					items: [{ key: 'beta-users', name: 'Beta users', rules: [{}] }],
+				});
+
+			await runAndExpectPhaseFailure(true);
+		});
+
+		it('fails dependent flags when the Datadog saved filter list fails', async () => {
+			mockLaunchDarklyNewFlag(segmentFlag());
+			ldMock
+				.onGet(`${LD_BASE}/api/v2/segments/proj/production?limit=50`)
+				.reply(200, {
+					items: [{ key: 'beta-users', name: 'Beta users', included: ['u1'] }],
+				});
+			ddMock
+				.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+				.reply(403, { errors: ['Forbidden'] });
+
+			await runAndExpectPhaseFailure(false);
+		});
+	});
+
 	it('records an Eppo disable approval request without counting the environment as disabled', async () => {
 		mockEppoSourceData();
 		mockDatadogForEppoExistingFlag();

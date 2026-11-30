@@ -483,6 +483,21 @@ interface ReferencedSegments {
 	 * whose segment was not read fail; other environments are unaffected.
 	 */
 	readErrors: Map<string, string>;
+	/**
+	 * Segment keys LaunchDarkly confirmed missing (404), by environment key.
+	 * They stay skipped as not found even if a later read in the same
+	 * environment fails.
+	 */
+	notFoundKeys: Map<string, Set<string>>;
+}
+
+/** The read error for a ref whose segment was not read, if any. */
+function segmentReadError(
+	{ readErrors, notFoundKeys }: ReferencedSegments,
+	ref: SegmentRef,
+): string | undefined {
+	if (notFoundKeys.get(ref.envKey)?.has(ref.segmentKey)) return undefined;
+	return readErrors.get(ref.envKey);
 }
 
 async function fetchReferencedSegments(
@@ -497,10 +512,13 @@ async function fetchReferencedSegments(
 	).start();
 	const segmentsByKey = new Map<string, Map<string, LDSegment>>();
 	const readErrors = new Map<string, string>();
+	const notFoundKeys = new Map<string, Set<string>>();
 
 	for (const [envKey, neededKeys] of neededByEnv) {
 		const envSegments = new Map<string, LDSegment>();
 		segmentsByKey.set(envKey, envSegments);
+		const envNotFoundKeys = new Set<string>();
+		notFoundKeys.set(envKey, envNotFoundKeys);
 
 		try {
 			const allSegments = await fetchSegments(ldApiKey, projectKey, envKey);
@@ -520,6 +538,7 @@ async function fetchReferencedSegments(
 						fetchSpinner.warn(
 							`Segment "${key}" not found in env "${envKey}" — flags fail when targeting the migration writes uses it`,
 						);
+						envNotFoundKeys.add(key);
 						stats.skipped++;
 					}
 				}
@@ -528,7 +547,7 @@ async function fetchReferencedSegments(
 			const error = formatAxiosError(err);
 			readErrors.set(envKey, error);
 			fetchSpinner.warn(
-				`Failed to fetch segments in env "${envKey}": ${error} — flags fail when targeting the migration writes in this environment uses them`,
+				`Failed to fetch segments in env "${envKey}": ${error} — flags fail when targeting the migration writes uses a segment that could not be read; segments read in this environment stay usable`,
 			);
 		}
 	}
@@ -540,7 +559,7 @@ async function fetchReferencedSegments(
 			`Fetched segments from LaunchDarkly; ${readErrors.size} environment(s) failed`,
 		);
 	}
-	return { segmentsByKey, readErrors };
+	return { segmentsByKey, readErrors, notFoundKeys };
 }
 
 function formatAxiosError(err: unknown): string {
@@ -610,7 +629,7 @@ export async function migrateSegments(params: {
 	}
 
 	// ── Step 2: Fetch segments from LD ────────────────────────────────────────
-	const { segmentsByKey, readErrors } = await fetchReferencedSegments(
+	const referencedSegments = await fetchReferencedSegments(
 		ldApiKey,
 		projectKey,
 		refs,
@@ -655,8 +674,12 @@ export async function migrateSegments(params: {
 	const pendingFilters: PendingFilter[] = [];
 
 	for (const ref of refs) {
-		const segment = segmentsByKey.get(ref.envKey)?.get(ref.segmentKey);
-		const readError = segment ? undefined : readErrors.get(ref.envKey);
+		const segment = referencedSegments.segmentsByKey
+			.get(ref.envKey)
+			?.get(ref.segmentKey);
+		const readError = segment
+			? undefined
+			: segmentReadError(referencedSegments, ref);
 		const preflight = preflightSegmentResult(ref, segment, readError);
 		if (preflight) results.push(preflight);
 		if (!segment) {
@@ -1105,7 +1128,7 @@ export async function planDryRunSegments(params: {
 		};
 	}
 
-	const { segmentsByKey, readErrors } = await fetchReferencedSegments(
+	const referencedSegments = await fetchReferencedSegments(
 		ldApiKey,
 		projectKey,
 		refs,
@@ -1117,8 +1140,12 @@ export async function planDryRunSegments(params: {
 	).start();
 	let placeholderIndex = 0;
 	for (const ref of refs) {
-		const segment = segmentsByKey.get(ref.envKey)?.get(ref.segmentKey);
-		const readError = segment ? undefined : readErrors.get(ref.envKey);
+		const segment = referencedSegments.segmentsByKey
+			.get(ref.envKey)
+			?.get(ref.segmentKey);
+		const readError = segment
+			? undefined
+			: segmentReadError(referencedSegments, ref);
 		const preflight = preflightSegmentResult(ref, segment, readError);
 		if (preflight) results.push(preflight);
 		if (!segment) {

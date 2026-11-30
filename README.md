@@ -73,10 +73,10 @@ The `.xlsx` file has a tab for flag results and a **Saved Filters** tab. The Sav
 
 - **Created**: the tool added a new saved filter.
 - **Reused**: the tool found an existing saved filter for this source and updated it in place. For Datadog → Datadog migrations, this includes adopted saved filters.
-- **Skipped**: the tool did not write a saved filter. The Details column says why.
-- **Failed**: a request failed. The Details column has the error.
+- **Skipped**: the tool did not write a saved filter, for example because the source was not found or is not an active Eppo audience, is a LaunchDarkly big segment, or has a name conflict you chose to skip. The Details column says why.
+- **Failed**: a request failed, such as reading the source segment or creating or updating the saved filter. If the whole saved filter step fails, every saved filter it would have handled is listed as Failed. The Details column has the error.
 
-Flags that use a Skipped or Failed saved filter fail migration, because dropping the saved filter would change who the rule targets. Nothing is written for them, their reason in the flag results names the saved filter, and a non-interactive run exits with code 1. The exception is a LaunchDarkly segment that matches no one: it is skipped, but rules that use it are resolved without a saved filter. When a LaunchDarkly or Datadog → Datadog migration re-syncs an existing flag, only environments that are on in the source count, because only their targeting is rewritten; environments that are off are still disabled.
+Flags whose migrated targeting uses a Skipped or Failed saved filter fail migration, because dropping the saved filter would change who the rule targets. Nothing is written for them, their reason in the flag results names the saved filter, and a non-interactive run exits with code 1. A flag that is also skipped for an unsupported feature is reported as skipped instead, and does not change the exit code. The exceptions are a LaunchDarkly segment that matches no one, which is skipped but resolved without a saved filter in the rules that use it, and Eppo targeting filters that are disabled or serve only deactivated variations, which are not migrated and so don't block the flag. New flags are checked in every mapped environment. When a LaunchDarkly or Datadog → Datadog migration re-syncs an existing flag, only environments that are on in the source count, because only their targeting is rewritten; environments that are off are still disabled.
 
 The migration record stores the same results in `savedFilters`.
 

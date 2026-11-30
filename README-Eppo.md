@@ -223,6 +223,8 @@ Eppo flags are migrated with Eppo-compatible bucketing, so every subject keeps t
 | A served targeting filter uses an audience that couldn't be migrated as a saved filter (skipped, failed, or not active) | See the **Saved Filters** tab of the migration report for the reason, fix the audience in Eppo or Datadog, and re-run the migration. Dropping the audience would serve the targeting filter to more subjects. |
 | A served targeting filter excludes an audience (`is not in`) | Datadog saved filters can't be negated. Migrate the flag manually. |
 
+Targeting filters that are disabled or serve only deactivated variations are not migrated, so their audiences don't fail the flag. In non-interactive mode, a run with a failed flag exits with code 1. A flag that is also [skipped](#flags-that-are-skipped) for an unsupported feature is reported as skipped instead, and does not change the exit code.
+
 ### Flags that are migrated with adjustments
 
 | Feature | How it's handled |
