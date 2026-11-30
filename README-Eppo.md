@@ -207,7 +207,7 @@ Some Eppo features have no direct equivalent in Datadog. The tool handles each c
 | Feature | Reason |
 |---|---|
 | `BANDIT` and `LAYER` flag types | These flag types are not yet supported and are skipped. |
-| `SWITCHBACK` targeting filters | Switchback targeting has no equivalent in Datadog. Flags with a `SWITCHBACK` targeting filter are skipped. |
+| `SWITCHBACK` targeting filters | Switchback targeting has no equivalent in Datadog. Flags with a `SWITCHBACK` targeting filter are skipped, unless another targeting filter the migration would write has an audience failure, including an excluded (`is not in`) audience; then the flag [fails](#flags-that-fail-migration). |
 
 ### Flags that fail migration
 
@@ -224,7 +224,7 @@ Eppo flags are migrated with Eppo-compatible bucketing, so every subject keeps t
 | A targeting filter the migration would write uses an audience that couldn't be migrated as a saved filter (skipped, failed, or not active) | See the **Saved Filters** tab of the migration report for the reason, fix the audience in Eppo or Datadog, and re-run the migration. Dropping the audience would serve the targeting filter to more subjects. |
 | A targeting filter the migration would write excludes an audience (`is not in`) | Datadog saved filters can't be negated. Migrate the flag manually. |
 
-Targeting filters that are disabled, have zero exposure, or serve only deactivated variations are not migrated, so their audiences don't fail the flag. Audiences are checked in every mapped environment, including inactive ones, because the targeting of every mapped environment is rewritten. In non-interactive mode, a run with a failed flag exits with code 1. An audience failure takes precedence over [SWITCHBACK targeting](#flags-that-are-skipped): a flag that would otherwise be skipped for it fails, its reason names the audience and the SWITCHBACK targeting, and a non-interactive run exits with code 1. Audiences used only by SWITCHBACK targeting filters don't count, since those targeting filters are never migrated. Bandit and layer flags, which the tool can't migrate at all, are still skipped.
+Targeting filters that are disabled, have zero exposure, or serve only deactivated variations are not migrated, so their audiences don't fail the flag. Audiences are checked in every mapped environment, including inactive ones, because the targeting of every mapped environment is rewritten. In non-interactive mode, a run with a failed flag exits with code 1. An audience failure takes precedence over [SWITCHBACK targeting](#flags-that-are-skipped): a flag that would otherwise be skipped for it fails, its reason names the audience and the SWITCHBACK targeting, and a non-interactive run exits with code 1. This includes an excluded (`is not in`) audience, even one that was migrated, because Datadog saved filters can't be negated. Audiences used only by SWITCHBACK targeting filters don't count, since those targeting filters are never migrated. Bandit and layer flags, which the tool can't migrate at all, are still skipped.
 
 ### Flags that are migrated with adjustments
 

@@ -440,6 +440,15 @@ export type BuildTargetingRulesResult =
 
 const FAN_OUT_LIMIT = 100;
 
+export interface BuildTargetingOptions {
+	/**
+	 * Treat clauses with operators `shouldSkipFlag` skips the flag for
+	 * (`before`, `after`) as neutral instead of dropping their rule, so a flag
+	 * skipped for them can still be checked for saved filter failures.
+	 */
+	ignoreUnsupportedOperators?: boolean;
+}
+
 /**
  * Convert LD clauses → DD targeting rules.
  * Returns null to skip this rule (unsupported non-segment operator — safety net).
@@ -452,6 +461,7 @@ export function buildTargetingRules(
 	savedFilterLookup: Map<string, string> = new Map(),
 	segmentConstantLookup: Map<string, boolean> = new Map(),
 	unmigratedSegmentReasons: ReadonlyMap<string, string> = new Map(),
+	options: BuildTargetingOptions = {},
 ): BuildTargetingRulesResult {
 	if (clauses.length === 0) return [];
 
@@ -487,7 +497,15 @@ export function buildTargetingRules(
 			}
 		} else {
 			const result = mapOperator(clause.op, clause.negate, clause.values);
-			if ('skip' in result) return null; // unsupported non-segment op (safety net)
+			if ('skip' in result) {
+				if (
+					options.ignoreUnsupportedOperators &&
+					UNSUPPORTED_OPS.has(clause.op)
+				) {
+					continue;
+				}
+				return null; // unsupported non-segment op (safety net)
+			}
 			const attribute = normalizeLaunchDarklyAttribute(
 				clause.attribute,
 				clause.contextKind,
@@ -637,6 +655,7 @@ export function buildAllocations(
 	segmentConstantLookup: Map<string, boolean> = new Map(),
 	defaultVariantKeyPerEnv: ReadonlyMap<string, string> = new Map(),
 	unmigratedSegmentReasons: ReadonlyMap<string, string> = new Map(),
+	options: BuildTargetingOptions = {},
 ): BuildAllocationsResult {
 	const allocations: DatadogAllocationForFlagCreation[] = [];
 
@@ -718,6 +737,7 @@ export function buildAllocations(
 					savedFilterLookup,
 					segmentConstantLookup,
 					unmigratedSegmentReasons,
+					options,
 				);
 
 				if (
@@ -777,11 +797,12 @@ export function buildAllocations(
 }
 
 /**
- * The first segment without a saved filter that enabled rules in `envMapping`
- * use, worded as `buildAllocations` reports it. A flag skipped for unsupported
- * targeting is checked with this so the saved filter failure takes precedence.
- * A rule that can never match (`is in` a match-none segment) is ignored, as
- * `buildTargetingRules` drops it.
+ * The saved filter failure `buildAllocations` reports for `envMapping`, if
+ * any, with `before`/`after` clauses treated as neutral. A flag skipped for
+ * unsupported targeting is checked with this so the saved filter failure takes
+ * precedence. The builder's own order decides: when it stops first for another
+ * reason (such as the fan-out cap), there is no saved filter failure and the
+ * flag stays skipped. Rules that can never match are dropped, as usual.
  */
 export function findUnmigratedSegmentBlocker(
 	flag: LDFlag,
@@ -790,36 +811,18 @@ export function findUnmigratedSegmentBlocker(
 	segmentConstantLookup: Map<string, boolean> = new Map(),
 	unmigratedSegmentReasons: ReadonlyMap<string, string> = new Map(),
 ): string | undefined {
-	for (const [ldEnvKey, mappedEnvironments] of envMapping) {
-		const envConfig = flag.environments?.[ldEnvKey];
-		if (!envConfig) continue;
-		if (mappedDatadogEnvironments(mappedEnvironments).length === 0) continue;
-
-		for (const rule of envConfig.rules) {
-			if (rule.disabled) continue;
-			let blocker: string | undefined;
-			let neverMatches = false;
-			for (const clause of rule.clauses) {
-				if (clause.op !== 'segmentMatch') continue;
-				const res = resolveSegmentMatch(
-					clause,
-					ldEnvKey,
-					savedFilterLookup,
-					segmentConstantLookup,
-					unmigratedSegmentReasons,
-				);
-				if ('match' in res && !res.match) {
-					neverMatches = true;
-					break;
-				}
-				if ('skip' in res && res.unmigratedSavedFilter) blocker ??= res.skip;
-			}
-			if (blocker !== undefined && !neverMatches) {
-				return `${blocker} (env: ${ldEnvKey})`;
-			}
-		}
-	}
-	return undefined;
+	const built = buildAllocations(
+		flag,
+		envMapping,
+		savedFilterLookup,
+		segmentConstantLookup,
+		new Map(),
+		unmigratedSegmentReasons,
+		{ ignoreUnsupportedOperators: true },
+	);
+	return !Array.isArray(built) && built.unmigratedSavedFilter
+		? built.flagSkip
+		: undefined;
 }
 
 /**

@@ -433,10 +433,11 @@ function unmigratedSavedFilterReason(
 }
 
 /**
- * The first saved filter without a target saved filter that targeting in
- * `envMapping` references, worded as `buildDatadogAllocations` reports it. A
- * flag skipped for unsupported targeting is checked with this so the saved
- * filter failure takes precedence.
+ * The saved filter failure `buildDatadogAllocations` reports for `envMapping`,
+ * if any. A flag skipped for unsupported targeting is checked with this so the
+ * saved filter failure takes precedence. The builder's own order decides: when
+ * it stops first for another reason (such as an unknown variant), there is no
+ * saved filter failure and the flag stays skipped.
  */
 export function findUnmigratedSavedFilterBlocker(
 	detail: DatadogStatusFlagDetail,
@@ -447,24 +448,15 @@ export function findUnmigratedSavedFilterBlocker(
 		UnmigratedSavedFilter
 	> = new Map(),
 ): string | undefined {
-	for (const [sourceEnvironmentId, mapped] of envMapping) {
-		if (mappedDatadogEnvironments(mapped).length === 0) continue;
-		const environment = detail.environments.find(
-			(candidate) => candidate.environmentId === sourceEnvironmentId,
-		);
-		if (!environment) continue;
-		for (const allocation of liveAllocations(environment)) {
-			for (const rule of allocation.targeting_rules ?? []) {
-				for (const condition of rule.conditions ?? []) {
-					const id = condition.saved_filter_id;
-					if (id && !savedFilterIdMap.has(id)) {
-						return unmigratedSavedFilterReason(id, unmigratedSavedFilters);
-					}
-				}
-			}
-		}
-	}
-	return undefined;
+	const built = buildDatadogAllocations(
+		detail,
+		envMapping,
+		savedFilterIdMap,
+		unmigratedSavedFilters,
+	);
+	return 'flagSkip' in built && built.unmigratedSavedFilter
+		? built.flagSkip
+		: undefined;
 }
 
 /**

@@ -1543,16 +1543,19 @@ async function executeMigration(
 
 				if (unsupported) {
 					// A saved filter failure takes precedence over unsupported
-					// targeting, so the run reports it and exits non-zero.
-					const savedFilterBlocker = flag.archived
-						? undefined
-						: findUnmigratedSegmentBlocker(
-								flag,
-								targetingEnvMapping,
-								savedFilterLookup,
-								segmentConstantLookup,
-								unmigratedSegmentReasons,
-							);
+					// targeting, so the run reports it and exits non-zero. Archived
+					// flags and flags without variants can't be migrated at all, so
+					// they keep the skip.
+					const savedFilterBlocker =
+						flag.archived || buildVariants(flag).length === 0
+							? undefined
+							: findUnmigratedSegmentBlocker(
+									flag,
+									targetingEnvMapping,
+									savedFilterLookup,
+									segmentConstantLookup,
+									unmigratedSegmentReasons,
+								);
 					if (savedFilterBlocker) {
 						doFail(
 							flag.key,

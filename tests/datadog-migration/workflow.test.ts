@@ -239,6 +239,9 @@ describe('Datadog migration workflow', () => {
 				| 'experiment'
 				| 'experiment-with-missing-saved-filter';
 			stagingTargeting?: 'experiment';
+			sourceProductionAllocations?: unknown[];
+			sourceValueType?: string;
+			sourceVariants?: unknown[];
 		}) {
 			const { productionStatus, withStaging, existing } = options;
 			for (const [base, org] of [
@@ -272,20 +275,26 @@ describe('Datadog migration workflow', () => {
 					productionTargeting !== 'missing-saved-filter';
 				const savedFilterTargeting = productionTargeting !== 'experiment';
 				const sourceTargeting =
-					org === 'source'
-						? [
-								{
-									key: 'internal',
-									name: 'Internal',
-									type: 'FEATURE_GATE',
-									targeting_rules: savedFilterTargeting
-										? [{ conditions: [{ saved_filter_id: 'source-missing' }] }]
-										: [],
-									variant_weights: [{ variant_id: 'source-on', value: 100 }],
-									...(experimentTargeting ? { experiment_id: 'exp-1' } : {}),
-								},
-							]
-						: [];
+					org === 'source' && options.sourceProductionAllocations
+						? options.sourceProductionAllocations
+						: org === 'source'
+							? [
+									{
+										key: 'internal',
+										name: 'Internal',
+										type: 'FEATURE_GATE',
+										targeting_rules: savedFilterTargeting
+											? [
+													{
+														conditions: [{ saved_filter_id: 'source-missing' }],
+													},
+												]
+											: [],
+										variant_weights: [{ variant_id: 'source-on', value: 100 }],
+										...(experimentTargeting ? { experiment_id: 'exp-1' } : {}),
+									},
+								]
+							: [];
 				const stagingTargeting =
 					org === 'source' && options.stagingTargeting === 'experiment'
 						? [
@@ -303,11 +312,22 @@ describe('Datadog migration workflow', () => {
 					data: resource(`${org}-flag`, {
 						key: 'config',
 						name: 'Config',
-						value_type: 'BOOLEAN',
-						variants: [
-							{ id: `${org}-on`, key: 'on', name: 'On', value: 'true' },
-							{ id: `${org}-off`, key: 'off', name: 'Off', value: 'false' },
-						],
+						value_type:
+							org === 'source'
+								? (options.sourceValueType ?? 'BOOLEAN')
+								: 'BOOLEAN',
+						variants:
+							org === 'source' && options.sourceVariants
+								? options.sourceVariants
+								: [
+										{ id: `${org}-on`, key: 'on', name: 'On', value: 'true' },
+										{
+											id: `${org}-off`,
+											key: 'off',
+											name: 'Off',
+											value: 'false',
+										},
+									],
 						feature_flag_environments: [
 							{
 								environment_id: `${org}-prod`,
@@ -507,6 +527,58 @@ describe('Datadog migration workflow', () => {
 			expect(
 				writePaths(report, dryRun).filter((w) => !w.includes('/saved-filters')),
 			).toEqual([]);
+		});
+
+		it.each([
+			[
+				'an unknown value type',
+				{ sourceValueType: 'MYSTERY' },
+				'Unknown value type',
+			],
+			['no variants', { sourceVariants: [] }, 'No variants'],
+			[
+				'an earlier targeting filter with an unknown variant',
+				{
+					sourceProductionAllocations: [
+						{
+							key: 'broken',
+							name: 'Broken',
+							type: 'FEATURE_GATE',
+							targeting_rules: [],
+							variant_weights: [{ variant_id: 'unknown', value: 100 }],
+							experiment_id: 'exp-1',
+						},
+						{
+							key: 'internal',
+							name: 'Internal',
+							type: 'FEATURE_GATE',
+							targeting_rules: [
+								{ conditions: [{ saved_filter_id: 'source-missing' }] },
+							],
+							variant_weights: [{ variant_id: 'source-on', value: 100 }],
+						},
+					],
+				},
+				'Targeting filter "Broken" in Production is linked to an experiment',
+			],
+		])('keeps skipping a flag with %s when a saved filter would block it', async (_label, overrides, reason) => {
+			const envMap = multiEnvInventory({
+				productionStatus: 'ENABLED',
+				withStaging: false,
+				existing: false,
+				productionTargeting: 'experiment-with-missing-saved-filter',
+				...overrides,
+			});
+			const report = (await runWith(envMap, true)) as DatadogDryRunFile & {
+				skippedFlags?: Array<{ key: string; reason: string }>;
+			};
+			expect(report.summary).toMatchObject({ skipped: 1, errored: 0 });
+			expect(report.failures).toEqual([]);
+			expect(process.exitCode).toBeUndefined();
+			expect(
+				writePaths(report, true).filter((w) => !w.includes('/saved-filters')),
+			).toEqual([]);
+			expect(report.skippedFlags).toEqual([{ key: 'config', reason }]);
 		});
 
 		it('skips an existing flag whose blocked saved filter is only in an inactive environment', async () => {

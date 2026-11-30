@@ -16,6 +16,7 @@ import {
 	datadogValueType,
 	discoverSavedFilterRefs,
 	findTargetFlag,
+	findUnmigratedSavedFilterBlocker,
 	getDatadogEnvsToDisable,
 	getDatadogEnvsToEnable,
 	liveAllocations,
@@ -642,6 +643,38 @@ describe('buildDatadogAllocations', () => {
 		).toEqual({
 			flagSkip: 'Targeting filter "broken" references an unknown variant',
 		});
+	});
+});
+
+describe('findUnmigratedSavedFilterBlocker', () => {
+	const prodMapping = mapping([['source-prod', [targetProd]]]);
+
+	it('reports the saved filter failure buildDatadogAllocations reports', () => {
+		const flag = sourceFlag();
+		flag.environments[0].allocations = [
+			allocation({
+				key: 'internal',
+				targeting_rules: [{ conditions: [{ saved_filter_id: 'missing' }] }],
+			}),
+		];
+		expect(findUnmigratedSavedFilterBlocker(flag, prodMapping)).toBe(
+			'Saved filter missing could not be migrated',
+		);
+	});
+
+	it('reports nothing when an earlier targeting filter references an unknown variant', () => {
+		const flag = sourceFlag();
+		flag.environments[0].allocations = [
+			allocation({
+				key: 'broken',
+				variant_weights: [{ variant_id: 'unknown', value: 100 }],
+			}),
+			allocation({
+				key: 'later',
+				targeting_rules: [{ conditions: [{ saved_filter_id: 'missing' }] }],
+			}),
+		];
+		expect(findUnmigratedSavedFilterBlocker(flag, prodMapping)).toBeUndefined();
 	});
 });
 

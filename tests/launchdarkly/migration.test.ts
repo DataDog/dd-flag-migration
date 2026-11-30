@@ -2941,6 +2941,41 @@ describe('findUnmigratedSegmentBlocker', () => {
 		).toBeUndefined();
 	});
 
+	it('reports nothing when an earlier rule exceeds the fan-out cap', () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `seg-${i}`);
+		const lookup = new Map(
+			ids.map((k) => [`${k}:production:false`, `sf-${k}`]),
+		);
+		const flag = productionFlag({
+			rules: [
+				{
+					_id: 'r1',
+					clauses: [
+						makeClause({ _id: 'c1', op: 'segmentMatch', values: [...ids] }),
+						makeClause({ _id: 'c2', op: 'segmentMatch', values: [...ids] }),
+					],
+					trackEvents: false,
+					variation: 0,
+				},
+				{
+					_id: 'r2',
+					clauses: [segmentClause('c3', 'synced-power-users', true)],
+					trackEvents: false,
+					variation: 0,
+				},
+			],
+		});
+		expect(
+			findUnmigratedSegmentBlocker(
+				flag,
+				new Map([['production', ddProd]]),
+				lookup,
+				new Map(),
+				new Map([['synced-power-users:production:true', bigSegmentReason]]),
+			),
+		).toBeUndefined();
+	});
+
 	it('ignores disabled rules', () => {
 		expect(
 			blocker([
