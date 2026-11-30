@@ -190,7 +190,7 @@ An `org-diff-<source-site>-<target-site>-<timestamp>.xlsx` workbook is written t
 
 | Feature | Reason |
 |---|---|
-| Progressive rollouts, scheduled rollouts, experiments, and environment overrides | That state can't be copied between orgs. Flags whose targeting uses any of them are skipped with an explanation. |
+| Progressive rollouts, scheduled rollouts, experiments, and environment overrides | That state can't be copied between orgs. Flags whose migrated targeting uses any of them are skipped with an explanation. For a flag that already exists in the target org, only environments enabled in the source org count. |
 
 ### Not copied
 

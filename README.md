@@ -73,8 +73,10 @@ The `.xlsx` file has a tab for flag results and a **Saved Filters** tab. The Sav
 
 - **Created**: the tool added a new saved filter.
 - **Reused**: the tool found an existing saved filter for this source and updated it in place. For Datadog → Datadog migrations, this includes adopted saved filters.
-- **Skipped**: the tool did not write a saved filter, for example because the source was not found or is not an active Eppo audience, is a LaunchDarkly big segment, or has a name conflict you chose to skip. The Details column says why.
-- **Failed**: a request failed, such as reading the source segment or creating or updating the saved filter. If the whole saved filter step fails, every saved filter it would have handled is listed as Failed. The Details column has the error.
+- **Skipped**: the tool did not write a saved filter, for example because a LaunchDarkly segment was not found or is a big segment, an Eppo audience is not active, or the saved filter has a name conflict you chose to skip. The Details column says why.
+- **Failed**: the saved filter couldn't be read, planned, created, or updated, for example because a source-org saved filter no longer exists or a request was denied. If the whole saved filter step fails, the saved filters referenced by the selected flags' targeting are listed as Failed. The Details column has the error.
+
+In a LaunchDarkly dry run export, the tab lists each planned saved filter as **Would create**, without checking the Datadog org for existing saved filters. Eppo and Datadog → Datadog dry runs include saved filter results in the dry-run JSON output.
 
 Flags whose migrated targeting uses a Skipped or Failed saved filter fail migration, because dropping the saved filter would change who the rule targets. Nothing is written for them, their reason in the flag results names the saved filter, and a non-interactive run exits with code 1. A flag that is also skipped for an unsupported feature is reported as skipped instead, and does not change the exit code. The exceptions are a LaunchDarkly segment that matches no one, which is skipped but resolved without a saved filter in the rules that use it, and Eppo targeting filters that are disabled or serve only deactivated variations, which are not migrated and so don't block the flag. New flags are checked in every mapped environment. When a LaunchDarkly or Datadog → Datadog migration re-syncs an existing flag, only environments that are on in the source count, because only their targeting is rewritten; environments that are off are still disabled.
 

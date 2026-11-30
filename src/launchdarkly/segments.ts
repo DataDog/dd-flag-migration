@@ -547,7 +547,7 @@ async function fetchReferencedSegments(
 			const error = formatAxiosError(err);
 			readErrors.set(envKey, error);
 			fetchSpinner.warn(
-				`Failed to fetch segments in env "${envKey}": ${error} — flags fail when targeting the migration writes uses a segment that could not be read; segments read in this environment stay usable`,
+				`Failed to fetch segments in env "${envKey}": ${error} — flags fail when targeting the migration writes uses a segment that could not be read; other environments are unaffected`,
 			);
 		}
 	}
