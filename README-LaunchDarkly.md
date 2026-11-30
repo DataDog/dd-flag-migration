@@ -247,15 +247,17 @@ Some LaunchDarkly features have no direct equivalent in Datadog. The tool handle
 |---|---|
 | Date targeting (`before` / `after` operators) | Date-based targeting conditions have no equivalent in Datadog targeting filters. Flags that use these operators are skipped. |
 | Archived flags | Archived flags are excluded from the migration entirely. |
-| Percentage rollouts bucketed by an attribute other than the context key (`bucketBy`) | Datadog buckets subjects by their targeting key, so subjects would get different variations. Flags with such a split in a migrated environment are skipped. Rollouts that serve a single variation are not affected. |
+| Percentage rollouts bucketed by an attribute other than the user key (`bucketBy`), or by a context kind other than `user` | Datadog buckets subjects by their targeting key, so subjects would get different variations. Flags with such a split in a migrated environment are skipped. Rollouts that serve a single variation are not affected. |
 
 ### Flags that fail migration
 
 A flag fails with a reason, and nothing is written for it, when its targeting depends on a segment that couldn't be migrated as a saved filter. Dropping the condition would widen the rule (`is in`) or invert it (`is not in`). The flag's reason names the segment, and the **Saved Filters** tab of the migration report explains why it wasn't migrated. In non-interactive mode the run exits with code 1.
 
+When you re-migrate a flag that already exists in Datadog, only environments that are on in LaunchDarkly get their targeting rewritten, so only their targeting can fail or skip the flag. Environments that are off are still disabled in Datadog.
+
 | Case | How to fix it |
 |---|---|
-| Big segments: synced segments (such as Hightouch segments) and list segments over 15,000 entries | LaunchDarkly does not return their members, so they can't be copied. Replace the segment with targeting rules, or migrate the flag manually. |
+| Big segments: synced segments (such as Hightouch segments) and list-based big segments | LaunchDarkly's segment endpoints don't return big segment membership, and the migration tool doesn't import big segment exports, so they can't be copied. Replace the segment with targeting rules, or migrate the flag manually. |
 | Deleted or missing segments | Remove the reference from the flag in LaunchDarkly. |
 | Segments that use multi-context membership or nested segments, or whose `is not in` form would need too many targeting rules | Simplify the segment in LaunchDarkly, or migrate the flag manually. |
 | Saved filter name conflicts that were skipped | Re-run and choose to add a prefix. |

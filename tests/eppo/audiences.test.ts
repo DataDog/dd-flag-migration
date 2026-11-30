@@ -804,7 +804,11 @@ describe('buildTargetingRules with savedFilterLookup', () => {
 
 // ─── Audience references that cannot be migrated block the flag ───────────────
 
-import { findEppoAudienceBlockers } from '../../src/eppo/helpers/migration.js';
+import {
+	buildAllocations,
+	findEppoAudienceBlockers,
+	unreportedAudienceResults,
+} from '../../src/eppo/helpers/migration.js';
 import { ddProd, makeFlag } from './helpers.js';
 
 describe('findEppoAudienceBlockers', () => {
@@ -821,6 +825,7 @@ describe('findEppoAudienceBlockers', () => {
 					id: 1,
 					name: 'Holdout',
 					environment_id: 1,
+					variation_weight: [{ id: 50, variation_id: 1, weight: 100 }],
 					...overrides,
 				}),
 			],
@@ -899,6 +904,99 @@ describe('findEppoAudienceBlockers', () => {
 			audiences: [{ audience_id: 3, type: 'IS_NOT_IN' }],
 		});
 		expect(findEppoAudienceBlockers(flag, new Map(), new Map())).toEqual([]);
+	});
+
+	it.each([
+		['IS_IN', 'EPPO'],
+		['IS_NOT_IN', 'EPPO'],
+		['IS_IN', 'DATADOG'],
+		['IS_NOT_IN', 'DATADOG'],
+	] as const)('ignores targeting filters weighted only on deactivated variations (%s, %s bucketing)', (type, bucketingMode) => {
+		const flag = flagWith({ audiences: [{ audience_id: 3, type }] });
+		flag.variations = flag.variations?.map((variation) =>
+			variation.id === 1 ? { ...variation, is_active: false } : variation,
+		);
+		expect(findEppoAudienceBlockers(flag, mapping, new Map())).toEqual([]);
+		// buildAllocations drops the same targeting filter.
+		expect(
+			buildAllocations(
+				flag,
+				mapping,
+				undefined,
+				new Map(),
+				undefined,
+				bucketingMode,
+			),
+		).toEqual([]);
+	});
+
+	it('ignores targeting filters without weights', () => {
+		const flag = flagWith({
+			variation_weight: [],
+			audiences: [{ audience_id: 3, type: 'IS_NOT_IN' }],
+		});
+		expect(findEppoAudienceBlockers(flag, mapping, new Map())).toEqual([]);
+	});
+});
+
+describe('unreportedAudienceResults', () => {
+	const mapping = new Map([[1, ddProd]]);
+	const flag = makeFlag({
+		id: 7,
+		key: 'checkout',
+		environments: [
+			{ id: 1, name: 'Production', active: true, is_production: true },
+		],
+		allocations: [
+			makeAllocation({
+				id: 1,
+				environment_id: 1,
+				variation_weight: [{ id: 50, variation_id: 1, weight: 100 }],
+				audiences: [
+					{ audience_id: 3, type: 'IS_IN' },
+					{ audience_id: 4, type: 'IS_NOT_IN' },
+				],
+			}),
+			makeAllocation({
+				id: 2,
+				environment_id: 1,
+				enabled: false,
+				variation_weight: [{ id: 51, variation_id: 1, weight: 100 }],
+				audiences: [{ audience_id: 5, type: 'IS_IN' }],
+			}),
+		],
+	});
+
+	it('reports referenced audiences missing from the active inventory', () => {
+		expect(
+			unreportedAudienceResults([flag, flag], mapping, [
+				{ status: 'created', sourceId: '3', sourceName: 'Power users' },
+			]),
+		).toEqual([
+			{
+				status: 'skipped',
+				sourceId: '4',
+				sourceName: '4',
+				details: 'Not found among active Eppo audiences',
+			},
+		]);
+	});
+
+	it('reports every referenced audience as failed when audience migration failed', () => {
+		expect(unreportedAudienceResults([flag], mapping, [], 'timeout')).toEqual([
+			{
+				status: 'failed',
+				sourceId: '3',
+				sourceName: '3',
+				details: 'Audience migration failed: timeout',
+			},
+			{
+				status: 'failed',
+				sourceId: '4',
+				sourceName: '4',
+				details: 'Audience migration failed: timeout',
+			},
+		]);
 	});
 });
 

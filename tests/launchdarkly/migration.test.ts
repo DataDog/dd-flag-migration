@@ -2602,7 +2602,7 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 		expect(shouldSkipFlag(flag, ['production'])).toEqual({
 			skip: true,
 			reason:
-				'Rule "Holdout" in production splits traffic by "visitor_id", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by key in LaunchDarkly, or migrate this flag manually',
+				'Rule "Holdout" in production splits traffic by "visitor_id", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by the user key in LaunchDarkly, or migrate this flag manually',
 		});
 	});
 
@@ -2627,10 +2627,15 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 	});
 
 	it.each([
-		undefined,
-		'key',
-		'/key',
-	])('migrates splits bucketed by the context key (bucketBy=%s)', (bucketBy) => {
+		{ bucketBy: undefined, contextKind: undefined },
+		{ bucketBy: 'key', contextKind: undefined },
+		{ bucketBy: 'key', contextKind: 'user' },
+		{ bucketBy: '/key', contextKind: 'user' },
+		{ bucketBy: undefined, contextKind: 'user' },
+	])('migrates splits bucketed by the user key (%o)', ({
+		bucketBy,
+		contextKind,
+	}) => {
 		const flag = productionFlag({
 			rules: [
 				splitRule({
@@ -2640,9 +2645,68 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 							{ variation: 1, weight: 50000 },
 						],
 						bucketBy,
+						contextKind,
 					},
 				}),
 			],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+	});
+
+	it('blocks a legacy split bucketed by a literal "/key" attribute', () => {
+		const flag = productionFlag({
+			rules: [
+				splitRule({
+					rollout: {
+						variations: [
+							{ variation: 0, weight: 50000 },
+							{ variation: 1, weight: 50000 },
+						],
+						bucketBy: '/key',
+					},
+				}),
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production']).reason).toMatch(
+			/^Rule 1 in production splits traffic by "\/key"/,
+		);
+	});
+
+	it.each([
+		undefined,
+		'key',
+		'/key',
+	])('blocks a split bucketed by a non-user context kind (bucketBy=%s)', (bucketBy) => {
+		const flag = productionFlag({
+			fallthrough: {
+				rollout: {
+					variations: [
+						{ variation: 0, weight: 50000 },
+						{ variation: 1, weight: 50000 },
+					],
+					contextKind: 'organization',
+					bucketBy,
+				},
+			},
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: true,
+			reason:
+				'The default rule in production splits traffic by the "organization" context, but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by the user key in LaunchDarkly, or migrate this flag manually',
+		});
+	});
+
+	it('migrates a single-variation rollout for a non-user context kind', () => {
+		const flag = productionFlag({
+			fallthrough: {
+				rollout: {
+					variations: [
+						{ variation: 0, weight: 100000 },
+						{ variation: 1, weight: 0 },
+					],
+					contextKind: 'organization',
+				},
+			},
 		});
 		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
 	});
@@ -2670,6 +2734,61 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 		expect(
 			shouldSkipFlag(productionFlag({ rules: [splitRule()] }), ['staging']),
 		).toEqual({ skip: false });
+	});
+
+	it.each([
+		[
+			'an unsupported operator',
+			{
+				_id: 'r1',
+				clauses: [makeClause({ op: 'before', values: [0] })],
+				trackEvents: false,
+				variation: 0,
+			},
+		],
+		['a custom bucketBy split', splitRule()],
+	] as const)('ignores a disabled rule with %s after prerequisites in another environment', (_label, rule) => {
+		const flagWithRule = (disabled: boolean): LDFlag => {
+			const flag = productionFlag({
+				prerequisites: [{ key: 'parent', variation: 0 }],
+			});
+			const production = flag.environments?.production;
+			if (!production) throw new Error('missing production');
+			(flag.environments as Record<string, LDEnvironmentConfig>).staging = {
+				...production,
+				prerequisites: [],
+				rules: [{ ...rule, disabled } as LDRule],
+				_environmentName: 'Staging',
+			};
+			return flag;
+		};
+		expect(
+			shouldSkipFlag(flagWithRule(true), ['production', 'staging']),
+		).toEqual({
+			skip: false,
+			warn: 'Flag has prerequisites which are not enforced in Datadog',
+		});
+		expect(
+			shouldSkipFlag(flagWithRule(false), ['production', 'staging']).skip,
+		).toBe(true);
+	});
+
+	it('ignores a progressive rollout on a disabled rule', () => {
+		const flag = productionFlag({
+			rules: [
+				{
+					...splitRule({ disabled: true }),
+					rollout: undefined,
+					variation: 0,
+					progressiveRolloutConfig: {
+						controlVariation: 1,
+						endVariation: 0,
+						steps: [],
+					},
+				},
+			],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
 	});
 
 	it('still checks other rules when the flag has a progressive rollout', () => {
@@ -2752,12 +2871,12 @@ describe('buildAllocations — unmigrated segments block the flag', () => {
 			new Map([
 				[
 					`synced-power-users:production:${negate}`,
-					'Big segment (synced from hightouch); LaunchDarkly does not return its members, so it cannot be copied to a saved filter',
+					'Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter',
 				],
 			]),
 		);
 		expect(result).toEqual({
-			flagSkip: `Rule uses ${label} "synced-power-users", which could not be migrated as a saved filter: Big segment (synced from hightouch); LaunchDarkly does not return its members, so it cannot be copied to a saved filter (env: production)`,
+			flagSkip: `Rule uses ${label} "synced-power-users", which could not be migrated as a saved filter: Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter (env: production)`,
 			unmigratedSavedFilter: true,
 		});
 	});

@@ -559,6 +559,24 @@ function isSourceEnvironmentEnabled(
 	);
 }
 
+/**
+ * Source environments whose targeting a re-migration rewrites. An existing
+ * target flag gets targeting only for enabled source environments; the
+ * others are only disabled, so their targeting must not block the sync. A new
+ * flag is created with the targeting of every mapped environment, so callers
+ * check all of them instead.
+ */
+export function existingFlagTargetingEnvMapping(
+	detail: DatadogStatusFlagDetail,
+	envMapping: EnvironmentMappingInput<string>,
+): EnvironmentMappingInput<string> {
+	return new Map(
+		[...envMapping].filter(([sourceEnvironmentId]) =>
+			isSourceEnvironmentEnabled(detail, sourceEnvironmentId),
+		),
+	);
+}
+
 export function getDatadogEnvsToEnable(
 	detail: DatadogStatusFlagDetail,
 	envMapping: EnvironmentMappingInput<string>,

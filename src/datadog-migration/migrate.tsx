@@ -74,6 +74,7 @@ import {
 	datadogDistributionChannel,
 	datadogValueType,
 	discoverSavedFilterRefs,
+	existingFlagTargetingEnvMapping,
 	findTargetFlag,
 	getDatadogEnvsToDisable,
 	getDatadogEnvsToEnable,
@@ -832,15 +833,20 @@ async function executeDatadogMigration(
 				chalk.gray(' skipped');
 		} catch (error) {
 			const message = formatAxiosError(error);
+			const reason = `saved filter migration failed (${message})`;
+			savedFilterResults = [];
 			for (const id of refs) {
-				unmigratedSavedFilters.set(id, {
-					name: id,
-					reason: `saved filter migration failed (${message})`,
+				unmigratedSavedFilters.set(id, { name: id, reason });
+				savedFilterResults.push({
+					status: 'failed',
+					sourceId: id,
+					sourceName: id,
+					details: `Saved filter migration failed: ${message}`,
 				});
 			}
 			console.log(
 				chalk.yellow(
-					`  Saved filter migration failed (${message}) — flags that reference saved filters will be skipped`,
+					`  Saved filter migration failed (${message}) — flags that reference saved filters will fail`,
 				),
 			);
 		}
@@ -973,9 +979,15 @@ async function executeDatadogMigration(
 					doSkip(flag.key, 'No variants');
 					continue;
 				}
+				const existing = findTargetFlag(targetFlags, detail);
+				// Re-migrating an existing flag rewrites targeting only in enabled
+				// source environments, so only their targeting can block it.
+				const targetingEnvMapping = existing
+					? existingFlagTargetingEnvMapping(detail, envMapping)
+					: envMapping;
 				const unsupported = unsupportedTargetingReason(
 					detail,
-					envMapping,
+					targetingEnvMapping,
 					sourceEnvironmentNames,
 				);
 				if (unsupported) {
@@ -984,7 +996,7 @@ async function executeDatadogMigration(
 				}
 				const built = buildDatadogAllocations(
 					detail,
-					envMapping,
+					targetingEnvMapping,
 					savedFilterIdMap,
 					unmigratedSavedFilters,
 				);
@@ -1003,7 +1015,6 @@ async function executeDatadogMigration(
 					envsToDisable: getDatadogEnvsToDisable(detail, envMapping),
 				};
 
-				const existing = findTargetFlag(targetFlags, detail);
 				if (existing) {
 					if (plan.envsToEnable.length > 0) {
 						activeRunner.printMessage(

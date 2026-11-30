@@ -1157,7 +1157,7 @@ describe('segments that cannot be migrated block dependent flags', () => {
 		_external: 'hightouch',
 	});
 	const bigSegmentReason =
-		'Big segment (synced from hightouch); LaunchDarkly does not return its members, so it cannot be copied to a saved filter';
+		'Big segment (synced from hightouch); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter';
 
 	beforeEach(() => {
 		ldMock = new AxiosMockAdapter(ldClient as never);
@@ -1243,7 +1243,7 @@ describe('segments that cannot be migrated block dependent flags', () => {
 		expect(result.segmentConstantLookup.has(lookupKey)).toBe(false);
 		expect(result.savedFilterLookup.has(lookupKey)).toBe(false);
 		expect(result.unmigratedReasons.get(lookupKey)).toBe(
-			'Big segment (a list over 15,000 entries); LaunchDarkly does not return its members, so it cannot be copied to a saved filter',
+			'Big segment (list-based); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter',
 		);
 	});
 

@@ -93,6 +93,8 @@ import {
 	buildDefaultVariantKeyPerEnv,
 	buildFlagTags,
 	buildVariants,
+	existingFlagTargetingEnvMapping,
+	existingFlagTargetingEnvs,
 	findProjectEditorRoleKeys,
 	findTeamsWithEditAccess,
 	getEnvsToDisable,
@@ -107,6 +109,7 @@ import {
 } from './helpers/migration.js';
 import {
 	discoverSegmentRefs,
+	failedSegmentPhase,
 	migrateSegments,
 	planDryRunSegments,
 } from './segments.js';
@@ -1188,24 +1191,17 @@ async function executeMigration(
 			savedFilterResults = segmentResult.results;
 			unmigratedSegmentReasons = segmentResult.unmigratedReasons;
 		} catch (err) {
-			console.log(
-				chalk.yellow(
-					`  ⚠ Segment dry-run planning failed: ${err instanceof Error ? err.message : String(err)}`,
-				),
+			const message = err instanceof Error ? err.message : String(err);
+			const failed = failedSegmentPhase(
+				discoverSegmentRefs(detailedFlags, [...envMapping.keys()]),
+				message,
 			);
+			savedFilterResults = failed.results;
+			unmigratedSegmentReasons = failed.unmigratedReasons;
 			console.log(
-				chalk.dim(
-					'    Falling back to synthetic saved-filter IDs; empty segment folding may be inaccurate.',
-				),
+				chalk.yellow(`  ⚠ Segment dry-run planning failed: ${message}`),
 			);
-			const refs = discoverSegmentRefs(detailedFlags, [...envMapping.keys()]);
-			for (let i = 0; i < refs.length; i++) {
-				const { segmentKey, envKey, negated } = refs[i];
-				savedFilterLookup.set(
-					`${segmentKey}:${envKey}:${negated}`,
-					`dry-run-placeholder-${i}`,
-				);
-			}
+			console.log(chalk.dim('    Flags with segmentMatch clauses will fail.'));
 		}
 	} else {
 		try {
@@ -1241,18 +1237,14 @@ async function executeMigration(
 			}
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			for (const ref of discoverSegmentRefs(detailedFlags, [
-				...envMapping.keys(),
-			])) {
-				unmigratedSegmentReasons.set(
-					`${ref.segmentKey}:${ref.envKey}:${ref.negated}`,
-					`Segment migration failed: ${message}`,
-				);
-			}
-			console.log(chalk.yellow(`  ⚠ Segment migration failed: ${message}`));
-			console.log(
-				chalk.dim('    Flags with segmentMatch clauses will be skipped.'),
+			const failed = failedSegmentPhase(
+				discoverSegmentRefs(detailedFlags, [...envMapping.keys()]),
+				message,
 			);
+			savedFilterResults = failed.results;
+			unmigratedSegmentReasons = failed.unmigratedReasons;
+			console.log(chalk.yellow(`  ⚠ Segment migration failed: ${message}`));
+			console.log(chalk.dim('    Flags with segmentMatch clauses will fail.'));
 		}
 	}
 
@@ -1484,8 +1476,27 @@ async function executeMigration(
 		for (const flag of detailedFlags) {
 			activeRunner.beginFlag(flag.key);
 			try {
+				const targetKey = targetKeyBySource?.get(flag.key) ?? flag.key;
+				const conflict = nonInteractive
+					? classifyNonInteractiveConflict(
+							datadogFlags,
+							projectKey,
+							flag.key,
+							targetKey,
+						)
+					: classifyConflict(datadogFlags, projectKey, flag.key);
+				// Re-migrating an existing flag rewrites targeting only in active
+				// environments, so only their targeting can block it.
+				const isExistingFlag =
+					conflict.type === 'same_project' || conflict.type === 'manual';
+
 				// Check skip conditions
-				const skipResult = shouldSkipFlag(flag, selectedEnvs);
+				const skipResult = shouldSkipFlag(
+					flag,
+					isExistingFlag
+						? existingFlagTargetingEnvs(flag, selectedEnvs)
+						: selectedEnvs,
+				);
 				if (skipResult.skip) {
 					doSkip(
 						flag.key,
@@ -1557,7 +1568,9 @@ async function executeMigration(
 				);
 				const allocationsResult = buildAllocations(
 					flag,
-					envMapping,
+					isExistingFlag
+						? existingFlagTargetingEnvMapping(flag, envMapping)
+						: envMapping,
 					savedFilterLookup,
 					segmentConstantLookup,
 					defaultVariantKeyPerEnv,
@@ -1578,15 +1591,6 @@ async function executeMigration(
 				let allocations = allocationsResult;
 				const envsToEnable = getEnvsToEnable(flag, envMapping);
 				const envsToDisable = getEnvsToDisable(flag, envMapping);
-				const targetKey = targetKeyBySource?.get(flag.key) ?? flag.key;
-				const conflict = nonInteractive
-					? classifyNonInteractiveConflict(
-							datadogFlags,
-							projectKey,
-							flag.key,
-							targetKey,
-						)
-					: classifyConflict(datadogFlags, projectKey, flag.key);
 
 				if (nonInteractive && conflict.type === 'duplicate') {
 					const existing = conflict.existingFlag;

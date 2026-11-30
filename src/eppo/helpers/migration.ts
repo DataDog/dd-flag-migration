@@ -13,6 +13,7 @@ import {
 	mappedDatadogEnvironments,
 	type SourceVariant,
 } from '../../datadog/types.js';
+import type { SavedFilterResult } from '../../helpers/saved-filter-report.js';
 import type {
 	EppoAllocation,
 	EppoFlag,
@@ -649,6 +650,65 @@ export function findEppoMigrationBlockers(
 	return blockers;
 }
 
+/**
+ * Served targeting filters that `buildAllocations` migrates: exposed, with at
+ * least one weight on an active variation. Only these can block a flag.
+ */
+function migratedAllocations(
+	flag: EppoFlag,
+	eppoEnvId: number,
+): EppoAllocation[] {
+	const activeIds = activeVariationIds(flag);
+	return servedAllocations(flag, eppoEnvId).filter(
+		(alloc) =>
+			alloc.percent_exposure !== 0 &&
+			activeWeights(alloc, activeIds).length > 0,
+	);
+}
+
+/**
+ * Saved Filters report rows for audiences that migrated targeting filters
+ * reference but the audience phase did not report: every such audience when
+ * the phase failed, otherwise those missing from the active audience
+ * inventory (for example, archived audiences).
+ */
+export function unreportedAudienceResults(
+	flags: readonly EppoFlag[],
+	mapping: EnvironmentMappingInput<number>,
+	reported: readonly SavedFilterResult[],
+	audienceMigrationError?: string,
+): SavedFilterResult[] {
+	const reportedIds = new Set(reported.map((result) => result.sourceId));
+	const results: SavedFilterResult[] = [];
+	for (const flag of flags) {
+		for (const [eppoEnvId] of mapping) {
+			for (const alloc of migratedAllocations(flag, eppoEnvId)) {
+				for (const { audience_id } of alloc.audiences ?? []) {
+					const sourceId = String(audience_id);
+					if (reportedIds.has(sourceId)) continue;
+					reportedIds.add(sourceId);
+					results.push(
+						audienceMigrationError === undefined
+							? {
+									status: 'skipped',
+									sourceId,
+									sourceName: sourceId,
+									details: 'Not found among active Eppo audiences',
+								}
+							: {
+									status: 'failed',
+									sourceId,
+									sourceName: sourceId,
+									details: `Audience migration failed: ${audienceMigrationError}`,
+								},
+					);
+				}
+			}
+		}
+	}
+	return results;
+}
+
 /** Why an Eppo audience has no Datadog saved filter. */
 export interface UnmigratedAudience {
 	name: string;
@@ -664,7 +724,9 @@ export interface UnmigratedAudience {
  * - an audience without a saved filter (skipped, failed, or not migrated at
  *   all when `savedFilterLookup` is undefined).
  *
- * Disabled and unexposed targeting filters serve nobody and are ignored.
+ * Targeting filters that `buildAllocations` drops serve nobody and are
+ * ignored: disabled or unexposed ones, and ones whose weights are all on
+ * deactivated variations.
  */
 export function findEppoAudienceBlockers(
 	flag: EppoFlag,
@@ -680,8 +742,7 @@ export function findEppoAudienceBlockers(
 	for (const [eppoEnvId] of mapping) {
 		const envName = environments.get(eppoEnvId)?.name ?? String(eppoEnvId);
 		const reasons = new Set<string>();
-		for (const alloc of servedAllocations(flag, eppoEnvId)) {
-			if (alloc.percent_exposure === 0) continue;
+		for (const alloc of migratedAllocations(flag, eppoEnvId)) {
 			const label = `targeting filter "${alloc.name || alloc.key}"`;
 			for (const reference of alloc.audiences ?? []) {
 				const issue = unmigrated.get(reference.audience_id);

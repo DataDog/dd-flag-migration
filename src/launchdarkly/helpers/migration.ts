@@ -268,24 +268,32 @@ export interface SkipResult {
 	hasProgressiveRollout?: boolean;
 }
 
-/** LaunchDarkly attributes that bucket by the context key, as Datadog does. */
-const KEY_BUCKETING_ATTRIBUTES = new Set(['key', '/key']);
-
 /**
  * Explain why a rollout's bucketing cannot be reproduced, if it cannot. Datadog
- * buckets every subject by its targeting key, so a split bucketed by another
- * attribute would assign subjects differently. A rollout serving a single
- * variation is unaffected.
+ * buckets every subject by its targeting key, which corresponds to the user
+ * context key. A split bucketed by another attribute, or by the key of another
+ * context kind, would assign subjects differently. Without a contextKind,
+ * LaunchDarkly reads bucketBy as a literal attribute name, so `/key` is a
+ * custom attribute. A rollout serving a single variation is unaffected.
  */
 function unsupportedBucketBy(
 	rollout: LDRollout | undefined,
 	location: string,
 ): string | undefined {
-	const bucketBy = rollout?.bucketBy;
-	if (!bucketBy || KEY_BUCKETING_ATTRIBUTES.has(bucketBy)) return undefined;
+	if (!rollout) return undefined;
 	const servedVariations = rollout.variations.filter((v) => v.weight > 0);
 	if (servedVariations.length < 2) return undefined;
-	return `${location} splits traffic by "${bucketBy}", but Datadog buckets subjects by their targeting key, so subjects would get different variations. Change the rollout to bucket by key in LaunchDarkly, or migrate this flag manually`;
+	const manualFix =
+		'so subjects would get different variations. Change the rollout to bucket by the user key in LaunchDarkly, or migrate this flag manually';
+	const contextKind = rollout.contextKind ?? 'user';
+	if (contextKind !== 'user') {
+		return `${location} splits traffic by the "${contextKind}" context, but Datadog buckets subjects by their targeting key, ${manualFix}`;
+	}
+	const { bucketBy } = rollout;
+	if (!bucketBy || isLaunchDarklyKeyAttribute(bucketBy, rollout.contextKind)) {
+		return undefined;
+	}
+	return `${location} splits traffic by "${bucketBy}", but Datadog buckets subjects by their targeting key, ${manualFix}`;
 }
 
 /** Check if a flag should be skipped, checking only the selected environments */
@@ -310,6 +318,8 @@ export function shouldSkipFlag(flag: LDFlag, envNames: string[]): SkipResult {
 
 		for (let ri = 0; ri < envConfig.rules.length; ri++) {
 			const rule = envConfig.rules[ri];
+			// Allocation building ignores disabled rules, so they cannot block.
+			if (rule.disabled) continue;
 			if (rule.progressiveRolloutConfig) {
 				hasProgressiveRollout = true;
 			}
@@ -323,7 +333,6 @@ export function shouldSkipFlag(flag: LDFlag, envNames: string[]): SkipResult {
 				}
 			}
 
-			if (rule.disabled) continue;
 			const ruleBucketBy = unsupportedBucketBy(
 				rule.rollout,
 				`${rule.description ? `Rule "${rule.description}"` : `Rule ${ri + 1}`} in ${envName}`,
@@ -802,6 +811,30 @@ export function hasJsonArrayVariants(flag: LDFlag): boolean {
 }
 
 // ─── Environment Enablement ──────────────────────────────────────────────────
+
+/**
+ * LaunchDarkly environments whose targeting a re-migration rewrites. An
+ * existing Datadog flag gets targeting only for source environments that are
+ * on; the others are only disabled, so their targeting must not block the
+ * sync. A new flag is created with the targeting of every selected
+ * environment, so callers check all of them instead.
+ */
+export function existingFlagTargetingEnvs(
+	flag: LDFlag,
+	envKeys: readonly string[],
+): string[] {
+	return envKeys.filter((envKey) => flag.environments?.[envKey]?.on);
+}
+
+/** {@link existingFlagTargetingEnvs}, applied to an environment mapping. */
+export function existingFlagTargetingEnvMapping(
+	flag: LDFlag,
+	envMapping: EnvironmentMappingInput<string>,
+): EnvironmentMappingInput<string> {
+	return new Map(
+		[...envMapping].filter(([envKey]) => flag.environments?.[envKey]?.on),
+	);
+}
 
 /** Determine which DD environments should be enabled for a flag */
 export function getEnvsToEnable(

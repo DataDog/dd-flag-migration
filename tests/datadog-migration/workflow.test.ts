@@ -227,4 +227,210 @@ describe('Datadog migration workflow', () => {
 		const report = await run(dryRun);
 		expect(report.savedFilters).toEqual([]);
 	});
+
+	describe('saved filter references in environments that will not be rewritten', () => {
+		function multiEnvInventory(options: {
+			productionStatus: 'ENABLED' | 'DISABLED';
+			withStaging: boolean;
+			existing: boolean;
+			targetSavedFilterList?: number;
+		}) {
+			const { productionStatus, withStaging, existing } = options;
+			for (const [base, org] of [
+				[sourceBase, 'source'],
+				[targetBase, 'target'],
+			] as const) {
+				mock.onGet(base).reply(200, {
+					data:
+						org === 'target' && !existing
+							? []
+							: [resource(`${org}-flag`, { key: 'config', name: 'Config' })],
+					meta: { page: { total: org === 'target' && !existing ? 0 : 1 } },
+				});
+				mock.onGet(`${base}/environments`).reply(200, {
+					data: [
+						resource(`${org}-prod`, {
+							name: 'Production',
+							queries: ['prod'],
+							is_production: true,
+						}),
+						resource(`${org}-staging`, {
+							name: 'Staging',
+							queries: ['staging'],
+							is_production: false,
+						}),
+					],
+				});
+				const sourceTargeting =
+					org === 'source'
+						? [
+								{
+									key: 'internal',
+									name: 'Internal',
+									type: 'FEATURE_GATE',
+									targeting_rules: [
+										{ conditions: [{ saved_filter_id: 'source-missing' }] },
+									],
+									variant_weights: [{ variant_id: 'source-on', value: 100 }],
+								},
+							]
+						: [];
+				mock.onGet(`${base}/${org}-flag`).reply(200, {
+					data: resource(`${org}-flag`, {
+						key: 'config',
+						name: 'Config',
+						value_type: 'BOOLEAN',
+						variants: [
+							{ id: `${org}-on`, key: 'on', name: 'On', value: 'true' },
+							{ id: `${org}-off`, key: 'off', name: 'Off', value: 'false' },
+						],
+						feature_flag_environments: [
+							{
+								environment_id: `${org}-prod`,
+								status: productionStatus,
+								default_variant_id: `${org}-off`,
+								allocations: sourceTargeting,
+							},
+							{
+								environment_id: `${org}-staging`,
+								status: 'ENABLED',
+								default_variant_id: `${org}-off`,
+								allocations: [],
+							},
+						],
+					}),
+				});
+			}
+			mock.onGet(`${sourceBase}/saved-filters/source-missing`).reply(404);
+			mock.onGet(`${sourceBase}/saved-filters`).reply(200, {
+				data: [],
+				meta: { total: 0 },
+			});
+			mock
+				.onGet(`${targetBase}/saved-filters`)
+				.reply(options.targetSavedFilterList ?? 200, {
+					data: [],
+					meta: { total: 0 },
+				});
+			mock.onPut(/\/target-flag(\/|$)/).reply(200, {});
+			mock.onPost(/\/target-flag\/environments\//).reply(200, {});
+			mock.onPost(targetBase).reply(201, {
+				data: { id: 'target-flag', attributes: { key: 'config' } },
+			});
+			return withStaging
+				? [
+						['Production', 'Production'],
+						['Staging', 'Staging'],
+					]
+				: [['Production', 'Production']];
+		}
+
+		async function runWith(
+			envMap: string[][],
+			dryRun: boolean,
+		): Promise<DatadogDryRunFile> {
+			await runDatadogMigration(pair, dryRun, {
+				tagMode: 'replace',
+				nonInteractive: {
+					envMap: envMap as Array<[string, string]>,
+					flagKeys: ['config'],
+				},
+			});
+			const output = [...writes]
+				.reverse()
+				.find(
+					(write) =>
+						write.trimStart().startsWith('{') && write.includes('"summary"'),
+				);
+			if (!output) throw new Error('Missing migration report');
+			return JSON.parse(output);
+		}
+
+		function writePaths(report: DatadogDryRunFile, dryRun: boolean): string[] {
+			return dryRun
+				? (report.requests ?? []).map((r) => `${r.method} ${r.path}`)
+				: [...mock.history.post, ...mock.history.put].map(
+						(r) =>
+							`${r.method?.toUpperCase()} ${r.url?.replace('https://api.target.invalid', '')}`,
+					);
+		}
+
+		it.each([
+			[false, false],
+			[false, true],
+			[true, false],
+			[true, true],
+		])('syncs an existing flag and disables the inactive environment (dryRun=%s, active staging=%s)', async (dryRun, withStaging) => {
+			const envMap = multiEnvInventory({
+				productionStatus: 'DISABLED',
+				withStaging,
+				existing: true,
+			});
+			const report = await runWith(envMap, dryRun);
+			expect(report.failures).toEqual([]);
+			expect(report.summary).toMatchObject({ synced: 1, errored: 0 });
+			expect(process.exitCode).toBeUndefined();
+			const writes = writePaths(report, dryRun);
+			expect(writes).toContain(
+				'POST /api/v2/feature-flags/target-flag/environments/target-prod/disable',
+			);
+			expect(writes.some((w) => w.includes('target-prod/allocations'))).toBe(
+				false,
+			);
+			expect(writes.some((w) => w.includes('target-staging/allocations'))).toBe(
+				withStaging,
+			);
+			expect(report.savedFilters).toEqual([
+				expect.objectContaining({ sourceId: 'source-missing' }),
+			]);
+		});
+
+		it.each([
+			{ productionStatus: 'ENABLED', existing: true },
+			{ productionStatus: 'DISABLED', existing: false },
+		] as const)('fails a flag whose written targeting uses the filter: %j', async ({
+			productionStatus,
+			existing,
+		}) => {
+			const envMap = multiEnvInventory({
+				productionStatus,
+				withStaging: false,
+				existing,
+			});
+			const report = await runWith(envMap, false);
+			expect(report.summary).toMatchObject({
+				synced: 0,
+				created: 0,
+				errored: 1,
+			});
+			expect(report.failures).toEqual([
+				{
+					key: 'config',
+					error: expect.stringContaining(
+						'Saved filter source-missing could not be migrated',
+					),
+				},
+			]);
+			expect(process.exitCode).toBe(1);
+		});
+
+		it('records failed saved filter rows when the saved filter phase fails', async () => {
+			const envMap = multiEnvInventory({
+				productionStatus: 'ENABLED',
+				withStaging: false,
+				existing: false,
+				targetSavedFilterList: 403,
+			});
+			const report = await runWith(envMap, true);
+			expect(report.summary).toMatchObject({ created: 0, errored: 1 });
+			expect(report.savedFilters).toEqual([
+				expect.objectContaining({
+					status: 'failed',
+					sourceId: 'source-missing',
+					sourceName: 'source-missing',
+					details: expect.stringMatching(/^Saved filter migration failed: /),
+				}),
+			]);
+		});
+	});
 });

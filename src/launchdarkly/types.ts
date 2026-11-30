@@ -168,8 +168,8 @@ export interface LDSegment {
 	rules: LDRule[];
 	deleted: boolean;
 	/**
-	 * Big segment: a list over 15,000 entries or a segment synced from an
-	 * external store. LaunchDarkly does not return its members.
+	 * Big segment: list-based or synced from an external store.
+	 * LaunchDarkly's segment endpoints do not return its membership.
 	 */
 	unbounded?: boolean;
 	/** External store backing a synced segment, such as "hightouch". */

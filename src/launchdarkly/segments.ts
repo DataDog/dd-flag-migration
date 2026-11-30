@@ -333,8 +333,8 @@ export interface SegmentMigrationResult {
 function bigSegmentReason(segment: LDSegment): string {
 	const kind = segment._external
 		? `synced from ${segment._external}`
-		: 'a list over 15,000 entries';
-	return `Big segment (${kind}); LaunchDarkly does not return its members, so it cannot be copied to a saved filter`;
+		: 'list-based';
+	return `Big segment (${kind}); the LaunchDarkly segment endpoints do not return big segment membership, and the migration tool does not import big segment exports, so it cannot be copied to a saved filter`;
 }
 
 function unmigratedSegmentReasons(
@@ -369,6 +369,25 @@ function segmentResultSource(
 		environment: ref.envKey,
 		negated: ref.negated,
 	};
+}
+
+/**
+ * Results and flag-block reasons for every discovered segment ref when the
+ * saved filter phase fails as a whole, so dependent flags fail and the report
+ * still lists each segment.
+ */
+export function failedSegmentPhase(
+	refs: readonly SegmentRef[],
+	message: string,
+): { results: SavedFilterResult[]; unmigratedReasons: Map<string, string> } {
+	const details = `Segment migration failed: ${message}`;
+	const results: SavedFilterResult[] = [];
+	const unmigratedReasons = new Map<string, string>();
+	for (const ref of refs) {
+		results.push({ ...segmentResultSource(ref), status: 'failed', details });
+		unmigratedReasons.set(segmentLookupKey(ref), details);
+	}
+	return { results, unmigratedReasons };
 }
 
 /**
@@ -481,7 +500,7 @@ async function fetchReferencedSegments(
 						envSegments.set(key, seg);
 					} else {
 						fetchSpinner.warn(
-							`Segment "${key}" not found in env "${envKey}" — dependent flag rules will be skipped`,
+							`Segment "${key}" not found in env "${envKey}" — flags whose rules use it will fail`,
 						);
 						stats.skipped++;
 					}
@@ -796,22 +815,9 @@ export async function migrateSegments(params: {
 			continue;
 		}
 
-		// Check truncation-induced collisions
+		// Check truncation-induced collisions. Refs whose tuple already has a
+		// saved filter were reused in the pre-pass and never reach this loop.
 		if (createdNamesSoFar.has(name)) {
-			const existingSf = existingByName.get(name);
-			const tupleKey = `launchdarkly:${projectKey}:${ref.segmentKey}:${ref.envKey}:${ref.negated}`;
-			if (existingSf && existingByTuple.get(tupleKey) === existingSf.id) {
-				// Same tuple — idempotent reuse
-				savedFilterLookup.set(lookupKey, existingSf.id);
-				stats.reused++;
-				results.push({
-					...source,
-					status: 'reused',
-					datadogName: name,
-					datadogId: existingSf.id,
-				});
-				continue;
-			}
 			savedFilterSpinner.warn(
 				`Skipped "${ref.segmentKey}" — saved filter name collision after truncation`,
 			);

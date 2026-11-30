@@ -89,6 +89,7 @@ import {
 	matchDatadogTeamHandle,
 	toCreateFlagVariants,
 	type UnmigratedAudience,
+	unreportedAudienceResults,
 } from './helpers/migration.js';
 import type {
 	DryRunFile,
@@ -757,11 +758,18 @@ async function confirmMigration(
 		audienceMigrationError = msg;
 		console.log(
 			chalk.yellow(
-				`  Audience migration failed (${msg}) — flags will use inline targeting conditions; flags that reference audiences will not be migrated`,
+				`  Audience migration failed (${msg}) — flags will use inline targeting conditions; flags that reference audiences will fail`,
 			),
 		);
 		console.log();
 	}
+	const unreportedAudiences = unreportedAudienceResults(
+		flags,
+		envMapping,
+		savedFilterResults ?? [],
+		audienceMigrationError,
+	);
+	savedFilterResults = [...(savedFilterResults ?? []), ...unreportedAudiences];
 
 	// ── Phase 2: Flag migration ───────────────────────────────────────────────
 	let created = 0,
