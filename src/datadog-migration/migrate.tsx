@@ -52,6 +52,7 @@ import {
 	migrationFilename,
 } from '../helpers/migration-files.js';
 import { writeJsonOutput } from '../helpers/output.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import {
 	resolveMigrationTargetTags,
 	selectMigrationTagMode,
@@ -784,6 +785,7 @@ async function executeDatadogMigration(
 	// ── Phase 1: Saved filters ────────────────────────────────────────────────
 	let savedFilterIdMap = new Map<string, string>();
 	let savedFilterStats: DatadogSavedFilterMigrationStats | undefined;
+	let savedFilterResults: SavedFilterResult[] | undefined;
 	let phase1Subheader: string | undefined;
 	const refs = discoverSavedFilterRefs(
 		[...details.values()],
@@ -802,6 +804,7 @@ async function executeDatadogMigration(
 			});
 			savedFilterIdMap = result.savedFilterIdMap;
 			savedFilterStats = result.stats;
+			savedFilterResults = result.results;
 			report.dryRunRequests.push(...result.dryRunRequests);
 			const { created, reused, updated, adopted, skipped } = result.stats;
 			const createdVerb = dryRun ? 'would be created' : 'created';
@@ -826,6 +829,8 @@ async function executeDatadogMigration(
 			);
 		}
 		console.log();
+	} else {
+		savedFilterResults = [];
 	}
 
 	// ── Phase 2: Flags ────────────────────────────────────────────────────────
@@ -873,6 +878,7 @@ async function executeDatadogMigration(
 		skippedFlags: skippedFlags.length > 0 ? skippedFlags : undefined,
 		syncedFlagKeys: syncedFlagKeys.length > 0 ? syncedFlagKeys : undefined,
 		savedFilterMigration: savedFilterStats,
+		savedFilters: savedFilterResults,
 		flags: flagRecords,
 		environmentMapping,
 	});

@@ -606,6 +606,16 @@ describe('flag-level migration failures', () => {
 		).toBe(true);
 		const flagRow = rows.find((row) => row[2] === flag.key);
 		expect(flagRow?.[8]).toBe(status);
+		const savedFilterSheet = exportedWorkbook?.getWorksheet('Saved Filters');
+		if (!savedFilterSheet) throw new Error('Missing saved filter sheet');
+		const savedFilterRows: unknown[][] = [];
+		savedFilterSheet.eachRow((row) =>
+			savedFilterRows.push(row.values as unknown[]),
+		);
+		expect(savedFilterRows).toContainEqual([
+			undefined,
+			'No saved filters were referenced by this migration.',
+		]);
 	});
 
 	describe.each([
@@ -1068,6 +1078,67 @@ describe('flag-level migration failures', () => {
 				},
 			}),
 		);
+	});
+
+	it('reports Eppo audience saved filters in the dry-run report', async () => {
+		const flag = eppoFlag();
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/feature-flags`).reply(200, [flag]);
+		eppoMock.onGet(`${EPPO_BASE}/api/v1/audiences`).reply(200, [
+			{
+				id: 7,
+				name: 'Beta testers',
+				description: '',
+				targeting_rules: [
+					{
+						id: 1,
+						conditions: [
+							{ operator: 'ONE_OF', attribute: 'tier', values: ['beta'] },
+						],
+					},
+				],
+				is_archived: false,
+			},
+			{
+				id: 8,
+				name: 'Empty',
+				description: '',
+				targeting_rules: [],
+				is_archived: false,
+			},
+		]);
+		ddMock
+			.onGet(`${DD_BASE}/api/v2/feature-flags/saved-filters`)
+			.reply(200, { data: [], meta: { total: 0 } });
+		mockDatadogForEppoExistingFlag();
+		ddMock
+			.onGet(`${DD_BASE}/api/v2/feature-flags/dd-flag-1`)
+			.reply(200, ddFlagDetail());
+
+		await runEppoMigration('dd-api-key', 'dd-app-key', DD_SITE, true, {
+			nonInteractive: {
+				envMap: [['Production', 'Production']],
+				flagKeys: [flag.key],
+			},
+			doExport: false,
+		});
+
+		const report = parseLastJsonOutput(stdoutWrites) as unknown as {
+			savedFilters?: unknown[];
+		};
+		expect(report.savedFilters).toEqual([
+			{
+				status: 'created',
+				sourceId: '7',
+				sourceName: 'Beta testers',
+				datadogName: 'Beta testers',
+			},
+			{
+				status: 'skipped',
+				sourceId: '8',
+				sourceName: 'Empty',
+				details: 'Audience has no targeting rules',
+			},
+		]);
 	});
 
 	it('records an Eppo disable approval request without counting the environment as disabled', async () => {

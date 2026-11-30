@@ -198,6 +198,17 @@ describe('migrateDatadogSavedFilters adoption', () => {
 			new Map([['source-shared', 'target-shared']]),
 		);
 		expect(result.stats).toMatchObject({ adopted: 1, skipped: 0 });
+		expect(result.results).toEqual([
+			{
+				status: 'reused',
+				sourceId: 'source-shared',
+				sourceName: 'Shared name',
+				datadogName: 'Shared name',
+				datadogId: 'target-shared',
+				details:
+					'Adopted the existing same-name saved filter in the target org',
+			},
+		]);
 	});
 
 	it.each([

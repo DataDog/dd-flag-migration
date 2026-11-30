@@ -63,6 +63,7 @@ import {
 	migrationFilename,
 } from '../helpers/migration-files.js';
 import { writeJsonOutput } from '../helpers/output.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import {
 	computeTargetTags,
 	resolveMigrationTargetTags,
@@ -701,6 +702,7 @@ async function confirmMigration(
 	// ── Phase 1: Audience migration ──────────────────────────────────────────
 	let fingerprintLookup: Map<string, string> | undefined;
 	let savedFilterLookup: Map<number, string> | undefined;
+	let savedFilterResults: SavedFilterResult[] | undefined;
 	let phase1Subheader: string | undefined;
 	try {
 		console.log(
@@ -716,6 +718,7 @@ async function confirmMigration(
 		});
 		fingerprintLookup = audienceResult.fingerprintLookup;
 		savedFilterLookup = audienceResult.savedFilterLookup;
+		savedFilterResults = audienceResult.results;
 		dryRunRequests.push(...audienceResult.dryRunRequests);
 		if (audienceResult.stats.discovered > 0) {
 			const {
@@ -825,6 +828,7 @@ async function confirmMigration(
 				skippedFlags: skippedFlags.length > 0 ? skippedFlags : undefined,
 				restoredKeys: restoredKeys.length > 0 ? restoredKeys : undefined,
 				replacedKeys: replacedKeys.length > 0 ? replacedKeys : undefined,
+				savedFilters: savedFilterResults,
 				flags,
 				environmentMapping,
 			};
@@ -1883,6 +1887,7 @@ async function confirmMigration(
 				legacyBucketingKeys.length > 0 ? legacyBucketingKeys : undefined,
 			restoredKeys: restoredKeys.length > 0 ? restoredKeys : undefined,
 			replacedKeys: replacedKeys.length > 0 ? replacedKeys : undefined,
+			savedFilters: savedFilterResults,
 			flags,
 			environmentMapping,
 			requests: dryRunRequests,
@@ -1921,6 +1926,7 @@ async function confirmMigration(
 				legacyBucketingKeys.length > 0 ? legacyBucketingKeys : undefined,
 			restoredKeys: restoredKeys.length > 0 ? restoredKeys : undefined,
 			replacedKeys: replacedKeys.length > 0 ? replacedKeys : undefined,
+			savedFilters: savedFilterResults,
 			flags,
 			environmentMapping,
 		};

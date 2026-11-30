@@ -543,6 +543,142 @@ describe('migrateAudiences', () => {
 			['US', 'CA'],
 		);
 	});
+
+	it('reports each audience as created, reused, skipped, or failed', async () => {
+		const rules = (country: string) => [
+			{
+				id: 1,
+				conditions: [
+					{ operator: 'ONE_OF', attribute: 'country', values: [country] },
+				],
+			},
+		];
+		eppoMock.onGet('https://eppo.cloud/api/v1/audiences').reply(200, [
+			{ ...audience, id: 1, name: 'New', targeting_rules: rules('US') },
+			{ ...audience, id: 2, name: 'Existing', targeting_rules: rules('CA') },
+			{ ...audience, id: 3, name: 'Empty', targeting_rules: [] },
+			{ ...audience, id: 4, name: 'Broken', targeting_rules: rules('MX') },
+			{ ...audience, id: 5, name: 'Taken', targeting_rules: rules('FR') },
+		]);
+		ddMock
+			.onGet('https://api.datadoghq.com/api/v2/feature-flags/saved-filters')
+			.reply(200, {
+				data: [
+					{
+						id: 'sf-existing',
+						attributes: {
+							name: 'Existing',
+							migration_metadata: { provider: 'eppo', audience_id: 2 },
+						},
+					},
+					{ id: 'sf-unrelated', attributes: { name: 'Taken' } },
+				],
+				meta: { total: 2 },
+			});
+		ddMock
+			.onPut(
+				'https://api.datadoghq.com/api/v2/feature-flags/saved-filters/sf-existing',
+			)
+			.reply(204, {});
+		ddMock
+			.onPost('https://api.datadoghq.com/api/v2/feature-flags/saved-filters')
+			.reply((config) => {
+				const { name } = JSON.parse(config.data).data.attributes;
+				if (name === 'Broken')
+					return [400, { errors: [{ detail: 'invalid rule' }] }];
+				return [201, { data: { id: `sf-${name}` } }];
+			});
+
+		const { results } = await migrateAudiences({
+			eppoApiKey: 'eppo-key',
+			ddApiKey: 'dd-key',
+			ddAppKey: 'dd-app',
+			ddSite: 'datadoghq.com',
+		});
+
+		expect(results).toEqual([
+			{
+				status: 'created',
+				sourceId: '1',
+				sourceName: 'New',
+				datadogName: 'New',
+				datadogId: 'sf-New',
+			},
+			{
+				status: 'reused',
+				sourceId: '2',
+				sourceName: 'Existing',
+				datadogName: 'Existing',
+				datadogId: 'sf-existing',
+				details: 'Existing saved filter updated to match the audience',
+			},
+			{
+				status: 'skipped',
+				sourceId: '3',
+				sourceName: 'Empty',
+				details: 'Audience has no targeting rules',
+			},
+			{
+				status: 'failed',
+				sourceId: '4',
+				sourceName: 'Broken',
+				datadogName: 'Broken',
+				details: 'Failed to create saved filter: invalid rule',
+			},
+			{
+				status: 'created',
+				sourceId: '5',
+				sourceName: 'Taken',
+				datadogName: 'Taken (5)',
+				datadogId: 'sf-Taken (5)',
+				details:
+					'Audience ID appended to the name to avoid a conflict with an existing saved filter',
+			},
+		]);
+	});
+
+	it('reports a failed update of an existing saved filter as failed', async () => {
+		eppoMock
+			.onGet('https://eppo.cloud/api/v1/audiences')
+			.reply(200, [audience]);
+		ddMock
+			.onGet('https://api.datadoghq.com/api/v2/feature-flags/saved-filters')
+			.reply(200, {
+				data: [
+					{
+						id: 'sf-existing',
+						attributes: {
+							name: audience.name,
+							migration_metadata: { provider: 'eppo', audience_id: 42 },
+						},
+					},
+				],
+				meta: { total: 1 },
+			});
+		ddMock
+			.onPut(
+				'https://api.datadoghq.com/api/v2/feature-flags/saved-filters/sf-existing',
+			)
+			.reply(500, { errors: [{ detail: 'boom' }] });
+
+		const { results } = await migrateAudiences({
+			eppoApiKey: 'eppo-key',
+			ddApiKey: 'dd-key',
+			ddAppKey: 'dd-app',
+			ddSite: 'datadoghq.com',
+		});
+
+		expect(results).toEqual([
+			{
+				status: 'failed',
+				sourceId: '42',
+				sourceName: 'US Users',
+				datadogName: 'US Users',
+				datadogId: 'sf-existing',
+				details: 'Failed to update existing saved filter: boom',
+			},
+		]);
+	});
 });
 
 // ─── buildTargetingRules with savedFilterLookup (audience-id path) ────────────

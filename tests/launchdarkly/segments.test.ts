@@ -959,3 +959,186 @@ describe('planDryRunSegments', () => {
 		);
 	});
 });
+
+describe('segment saved filter results', () => {
+	let ldMock: AxiosMockAdapter;
+	let ddMock: AxiosMockAdapter;
+	const savedFiltersUrl =
+		'https://api.datadoghq.com/api/v2/feature-flags/saved-filters';
+	const segmentsUrl =
+		'https://app.launchdarkly.com/api/v2/segments/project/prod';
+
+	beforeEach(() => {
+		ldMock = new AxiosMockAdapter(ldClient as never);
+		ddMock = new AxiosMockAdapter(ddClient as never);
+	});
+
+	afterEach(() => {
+		ldMock.restore();
+		ddMock.restore();
+	});
+
+	const segmentMatch = (key: string, negate = false) =>
+		makeClause({ op: 'segmentMatch', values: [key], negate });
+	const flag = makeFlag('f1', 'prod', [
+		segmentMatch('new-seg'),
+		segmentMatch('new-seg', true),
+		segmentMatch('existing-seg'),
+		segmentMatch('deleted-seg'),
+		segmentMatch('empty-seg'),
+		segmentMatch('multi-context-seg'),
+		segmentMatch('broken-seg'),
+		segmentMatch('missing-seg'),
+	]);
+	const segments = [
+		makeSegment({ key: 'new-seg', name: 'New', included: ['u1'] }),
+		makeSegment({ key: 'existing-seg', name: 'Existing', included: ['u2'] }),
+		makeSegment({ key: 'deleted-seg', included: ['u3'], deleted: true }),
+		makeSegment({ key: 'empty-seg' }),
+		makeSegment({
+			key: 'multi-context-seg',
+			includedContexts: [{ contextKind: 'org', values: ['o1'] }],
+		}),
+		makeSegment({ key: 'broken-seg', name: 'Broken', included: ['u4'] }),
+	];
+
+	it('reports each referenced saved filter as created, reused, skipped, or failed', async () => {
+		ldMock.onGet(`${segmentsUrl}?limit=50`).reply(200, { items: segments });
+		ldMock.onGet(`${segmentsUrl}/missing-seg`).reply(404, {});
+		ddMock.onGet(savedFiltersUrl).reply(200, {
+			data: [
+				{
+					id: 'sf-existing',
+					attributes: {
+						name: 'Existing (prod)',
+						migration_metadata: {
+							provider: 'launchdarkly',
+							project_key: 'project',
+							segment_key: 'existing-seg',
+							environment_key: 'prod',
+							negated: false,
+						},
+					},
+				},
+			],
+			meta: { total: 1 },
+		});
+		ddMock.onPut(`${savedFiltersUrl}/sf-existing`).reply(200, {});
+		ddMock.onPost(savedFiltersUrl).reply((config) => {
+			const { name } = JSON.parse(config.data).data.attributes;
+			if (name === 'Broken (prod)')
+				return [400, { errors: [{ detail: 'invalid rule' }] }];
+			return [201, { data: { id: `sf-${name}` } }];
+		});
+
+		const { results } = await migrateSegments({
+			ldApiKey: 'test-ld-key',
+			projectKey: 'project',
+			selectedFlags: [flag],
+			envMapping: new Map([['prod', ddProd]]),
+			ddApiKey: 'test-dd-key',
+			ddAppKey: 'test-dd-app-key',
+			ddSite: 'datadoghq.com',
+		});
+
+		const env = { environment: 'prod', negated: false };
+		expect(results).toEqual(
+			expect.arrayContaining([
+				{
+					...env,
+					status: 'created',
+					sourceId: 'new-seg',
+					sourceName: 'New',
+					datadogName: 'New (prod)',
+					datadogId: 'sf-New (prod)',
+				},
+				{
+					...env,
+					negated: true,
+					status: 'created',
+					sourceId: 'new-seg',
+					sourceName: 'New',
+					datadogName: 'NOT New (prod)',
+					datadogId: 'sf-NOT New (prod)',
+				},
+				{
+					...env,
+					status: 'reused',
+					sourceId: 'existing-seg',
+					sourceName: 'Existing',
+					datadogName: 'Existing (prod)',
+					datadogId: 'sf-existing',
+					details: 'Existing saved filter updated to match the segment',
+				},
+				{
+					...env,
+					status: 'skipped',
+					sourceId: 'deleted-seg',
+					sourceName: 'deleted-seg',
+					details: 'Segment is deleted in LaunchDarkly',
+				},
+				expect.objectContaining({
+					status: 'skipped',
+					sourceId: 'empty-seg',
+					details: expect.stringContaining('matches no one'),
+				}),
+				expect.objectContaining({
+					status: 'skipped',
+					sourceId: 'multi-context-seg',
+					details: expect.stringContaining('Unsupported segment'),
+				}),
+				{
+					...env,
+					status: 'failed',
+					sourceId: 'broken-seg',
+					sourceName: 'Broken',
+					datadogName: 'Broken (prod)',
+					details: 'Failed to create saved filter: invalid rule',
+				},
+				{
+					...env,
+					status: 'skipped',
+					sourceId: 'missing-seg',
+					sourceName: 'missing-seg',
+					details: 'Segment not found in the LaunchDarkly environment',
+				},
+			]),
+		);
+		expect(results).toHaveLength(8);
+	});
+
+	it('reports planned dry-run saved filters without writing to Datadog', async () => {
+		ldMock.onGet(`${segmentsUrl}?limit=50`).reply(200, { items: segments });
+		ldMock.onGet(`${segmentsUrl}/missing-seg`).reply(404, {});
+
+		const { results } = await planDryRunSegments({
+			ldApiKey: 'test-ld-key',
+			projectKey: 'project',
+			selectedFlags: [flag],
+			envMapping: new Map([['prod', ddProd]]),
+		});
+
+		const byStatus = (status: string) =>
+			results
+				.filter((result) => result.status === status)
+				.map((result) => `${result.sourceId}:${result.negated}`)
+				.sort();
+		expect(byStatus('created')).toEqual([
+			'broken-seg:false',
+			'existing-seg:false',
+			'new-seg:false',
+			'new-seg:true',
+		]);
+		expect(byStatus('skipped')).toEqual([
+			'deleted-seg:false',
+			'empty-seg:false',
+			'missing-seg:false',
+			'multi-context-seg:false',
+		]);
+		expect(results.every((result) => result.datadogId === undefined)).toBe(
+			true,
+		);
+		expect(ddMock.history.post).toHaveLength(0);
+		expect(ddMock.history.put).toHaveLength(0);
+	});
+});

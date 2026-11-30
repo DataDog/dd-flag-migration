@@ -11,6 +11,7 @@ import type {
 	EppoSavedFilterMigrationMetadata,
 	SavedFilterSummary,
 } from '../datadog/types.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import { fetchEppoAudiences } from './api.js';
 import { fingerprintConditions, mapOperator } from './helpers/migration.js';
 import type { EppoAudience } from './types.js';
@@ -78,6 +79,8 @@ export interface AudienceMigrationResult {
 	 */
 	fingerprintLookup: Map<string, string>;
 	stats: AudienceMigrationStats;
+	/** One entry per active Eppo audience, for the migration report. */
+	results: SavedFilterResult[];
 	/**
 	 * Recorded requests when dryRun is true — empty otherwise. Caller merges
 	 * these into the migration's overall dry-run output.
@@ -114,6 +117,7 @@ export async function migrateAudiences(params: {
 		reused: 0,
 		failures: [],
 	};
+	const results: SavedFilterResult[] = [];
 
 	// ── Step 1: Fetch active audiences from Eppo ──────────────────────────────
 	const fetchSpinner = createSpinner('Fetching audiences from Eppo…').start();
@@ -122,7 +126,13 @@ export async function migrateAudiences(params: {
 	fetchSpinner.succeed(`Found ${audiences.length} active audience(s) in Eppo`);
 
 	if (audiences.length === 0) {
-		return { savedFilterLookup, fingerprintLookup, stats, dryRunRequests };
+		return {
+			savedFilterLookup,
+			fingerprintLookup,
+			stats,
+			results,
+			dryRunRequests,
+		};
 	}
 
 	// ── Step 2: List existing DD saved filters for idempotency ────────────────
@@ -160,11 +170,20 @@ export async function migrateAudiences(params: {
 	).start();
 
 	for (const audience of audiences) {
+		const source = {
+			sourceId: String(audience.id),
+			sourceName: audience.name,
+		};
 		if (audience.targeting_rules.length === 0) {
 			savedFilterSpinner.warn(
 				`Skipped "${audience.name}" — audience has no targeting rules`,
 			);
 			stats.skipped++;
+			results.push({
+				...source,
+				status: 'skipped',
+				details: 'Audience has no targeting rules',
+			});
 			continue;
 		}
 
@@ -177,6 +196,11 @@ export async function migrateAudiences(params: {
 				`Skipped "${audience.name}" — no mappable targeting rules`,
 			);
 			stats.skipped++;
+			results.push({
+				...source,
+				status: 'skipped',
+				details: 'Audience has no mappable targeting rules',
+			});
 			continue;
 		}
 
@@ -187,6 +211,12 @@ export async function migrateAudiences(params: {
 		if (collidingId && collidingId !== existingSavedFilterId) {
 			name = `${audience.name} (${audience.id})`;
 		}
+		const renamedNote =
+			name === audience.name
+				? undefined
+				: 'Audience ID appended to the name to avoid a conflict with an existing saved filter';
+		const withNote = (note: string) =>
+			[note, renamedNote].filter(Boolean).join('. ');
 
 		const metadata: EppoSavedFilterMigrationMetadata = {
 			provider: 'eppo',
@@ -226,6 +256,15 @@ export async function migrateAudiences(params: {
 				});
 				stats.reused++;
 				stats.updated++;
+				results.push({
+					...source,
+					status: 'reused',
+					datadogName: name,
+					datadogId: existingSavedFilterId,
+					details: withNote(
+						'Existing saved filter would be updated to match the audience',
+					),
+				});
 				continue;
 			}
 
@@ -239,6 +278,15 @@ export async function migrateAudiences(params: {
 				);
 				stats.reused++;
 				stats.updated++;
+				results.push({
+					...source,
+					status: 'reused',
+					datadogName: name,
+					datadogId: existingSavedFilterId,
+					details: withNote(
+						'Existing saved filter updated to match the audience',
+					),
+				});
 			} catch (err) {
 				const error = formatAxiosError(err);
 				savedFilterSpinner.warn(
@@ -250,6 +298,13 @@ export async function migrateAudiences(params: {
 					error,
 				});
 				stats.reused++;
+				results.push({
+					...source,
+					status: 'failed',
+					datadogName: name,
+					datadogId: existingSavedFilterId,
+					details: `Failed to update existing saved filter: ${error}`,
+				});
 			}
 			continue;
 		}
@@ -271,6 +326,12 @@ export async function migrateAudiences(params: {
 				if (!fingerprintLookup.has(fp)) fingerprintLookup.set(fp, id);
 			}
 			stats.created++;
+			results.push({
+				...source,
+				status: 'created',
+				datadogName: name,
+				...(renamedNote ? { details: renamedNote } : {}),
+			});
 			continue;
 		}
 
@@ -289,6 +350,13 @@ export async function migrateAudiences(params: {
 				if (!fingerprintLookup.has(fp)) fingerprintLookup.set(fp, id);
 			}
 			stats.created++;
+			results.push({
+				...source,
+				status: 'created',
+				datadogName: name,
+				datadogId: id,
+				...(renamedNote ? { details: renamedNote } : {}),
+			});
 		} catch (err) {
 			const error = formatAxiosError(err);
 			savedFilterSpinner.warn(
@@ -298,6 +366,12 @@ export async function migrateAudiences(params: {
 				audienceId: audience.id,
 				name: audience.name,
 				error,
+			});
+			results.push({
+				...source,
+				status: 'failed',
+				datadogName: name,
+				details: `Failed to create saved filter: ${error}`,
 			});
 		}
 	}
@@ -317,5 +391,11 @@ export async function migrateAudiences(params: {
 		}
 	}
 
-	return { savedFilterLookup, fingerprintLookup, stats, dryRunRequests };
+	return {
+		savedFilterLookup,
+		fingerprintLookup,
+		stats,
+		results,
+		dryRunRequests,
+	};
 }

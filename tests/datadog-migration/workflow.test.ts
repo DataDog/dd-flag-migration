@@ -218,4 +218,13 @@ describe('Datadog migration workflow', () => {
 			'Enable in Production is awaiting approval',
 		);
 	});
+
+	it.each([
+		false,
+		true,
+	])('records an empty saved filter report when no saved filters are referenced (dryRun=%s)', async (dryRun) => {
+		inventory(false);
+		const report = await run(dryRun);
+		expect(report.savedFilters).toEqual([]);
+	});
 });

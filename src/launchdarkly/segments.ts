@@ -15,6 +15,7 @@ import type {
 	LDSavedFilterMigrationMetadata,
 	SavedFilterSummary,
 } from '../datadog/types.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import { fetchSegment, fetchSegments } from './api.js';
 import {
 	mapOperator,
@@ -317,6 +318,63 @@ export interface SegmentMigrationResult {
 	/** "segKey:envKey:negated" → constant segmentMatch result */
 	segmentConstantLookup: Map<string, boolean>;
 	stats: SegmentMigrationStats;
+	/**
+	 * One entry per referenced (segment, environment, negated) saved filter,
+	 * for the migration report.
+	 */
+	results: SavedFilterResult[];
+}
+
+const UNSUPPORTED_SEGMENT_REASON =
+	'Unsupported segment (multi-context, nested segment match, or negation too large to expand)';
+const MATCH_NONE_SEGMENT_REASON =
+	'Segment matches no one; dependent rules use a constant result instead of a saved filter';
+
+function segmentResultSource(
+	ref: SegmentRef,
+	segment?: LDSegment,
+): Pick<
+	SavedFilterResult,
+	'sourceId' | 'sourceName' | 'environment' | 'negated'
+> {
+	return {
+		sourceId: ref.segmentKey,
+		sourceName: segment?.name ?? ref.segmentKey,
+		environment: ref.envKey,
+		negated: ref.negated,
+	};
+}
+
+/**
+ * Report results for refs that never reach saved filter creation: segments that
+ * could not be fetched, deleted segments, and match-none segments.
+ */
+function preflightSegmentResult(
+	ref: SegmentRef,
+	segment: LDSegment | undefined,
+): SavedFilterResult | undefined {
+	if (!segment) {
+		return {
+			...segmentResultSource(ref),
+			status: 'skipped',
+			details: 'Segment not found in the LaunchDarkly environment',
+		};
+	}
+	if (segment.deleted) {
+		return {
+			...segmentResultSource(ref, segment),
+			status: 'skipped',
+			details: 'Segment is deleted in LaunchDarkly',
+		};
+	}
+	if (isMatchNoneSegment(segment)) {
+		return {
+			...segmentResultSource(ref, segment),
+			status: 'skipped',
+			details: MATCH_NONE_SEGMENT_REASON,
+		};
+	}
+	return undefined;
 }
 
 function isMatchNoneSegment(segment: LDSegment): boolean {
@@ -445,6 +503,7 @@ export async function migrateSegments(params: {
 	const savedFilterLookup = new Map<string, string>();
 	const segmentConstantLookup = new Map<string, boolean>();
 	const stats = createSegmentMigrationStats();
+	const results: SavedFilterResult[] = [];
 
 	const envKeys = [...envMapping.keys()];
 
@@ -463,6 +522,7 @@ export async function migrateSegments(params: {
 			savedFilterLookup,
 			segmentConstantLookup,
 			stats,
+			results,
 		};
 	}
 
@@ -513,6 +573,8 @@ export async function migrateSegments(params: {
 
 	for (const ref of refs) {
 		const segment = segmentsByKey.get(ref.envKey)?.get(ref.segmentKey);
+		const preflight = preflightSegmentResult(ref, segment);
+		if (preflight) results.push(preflight);
 		if (!segment) continue; // fetch failed; already counted as skipped
 
 		if (segment.deleted) {
@@ -654,6 +716,7 @@ export async function migrateSegments(params: {
 	for (const pending of newPendingFilters) {
 		const { ref, segment } = pending;
 		const lookupKey = segmentLookupKey(ref);
+		const source = segmentResultSource(ref, segment);
 
 		// Determine name prefix
 		let namePrefix = pending.namePrefix;
@@ -663,6 +726,11 @@ export async function migrateSegments(params: {
 					`Skipped saved filter for "${ref.segmentKey}" — name conflict`,
 				);
 				stats.skipped++;
+				results.push({
+					...source,
+					status: 'skipped',
+					details: 'Name conflicts with an existing saved filter',
+				});
 				continue;
 			} else if (conflictResolution?.action === 'prefix') {
 				namePrefix = conflictResolution.prefix;
@@ -684,6 +752,11 @@ export async function migrateSegments(params: {
 				`Skipped "${ref.segmentKey}" — saved filter name exceeds 200 bytes after truncation envelope`,
 			);
 			stats.skipped++;
+			results.push({
+				...source,
+				status: 'skipped',
+				details: `Saved filter name would exceed ${SAVED_FILTER_NAME_MAX_BYTES} bytes`,
+			});
 			continue;
 		}
 
@@ -695,12 +768,23 @@ export async function migrateSegments(params: {
 				// Same tuple — idempotent reuse
 				savedFilterLookup.set(lookupKey, existingSf.id);
 				stats.reused++;
+				results.push({
+					...source,
+					status: 'reused',
+					datadogName: name,
+					datadogId: existingSf.id,
+				});
 				continue;
 			}
 			savedFilterSpinner.warn(
 				`Skipped "${ref.segmentKey}" — saved filter name collision after truncation`,
 			);
 			stats.skipped++;
+			results.push({
+				...source,
+				status: 'skipped',
+				details: 'Name conflicts with another saved filter after truncation',
+			});
 			continue;
 		}
 
@@ -714,6 +798,11 @@ export async function migrateSegments(params: {
 				`Skipped "${ref.segmentKey}" — unsupported segment (multi-context, nested segmentMatch, or negation explosion)`,
 			);
 			stats.skipped++;
+			results.push({
+				...source,
+				status: 'skipped',
+				details: UNSUPPORTED_SEGMENT_REASON,
+			});
 			continue;
 		}
 
@@ -749,6 +838,17 @@ export async function migrateSegments(params: {
 			createdNamesSoFar.add(name);
 			stats.created++;
 			if (ref.negated) stats.negated++;
+			results.push({
+				...source,
+				status: 'created',
+				datadogName: name,
+				datadogId: id,
+				...(namePrefix && namePrefix !== pending.namePrefix
+					? {
+							details: `Prefix "${namePrefix}" added to avoid a name conflict`,
+						}
+					: {}),
+			});
 		} catch (err) {
 			const error = formatAxiosError(err);
 			savedFilterSpinner.warn(
@@ -758,6 +858,12 @@ export async function migrateSegments(params: {
 				segmentKey: ref.segmentKey,
 				envKey: ref.envKey,
 				error,
+			});
+			results.push({
+				...source,
+				status: 'failed',
+				datadogName: name,
+				details: `Failed to create saved filter: ${error}`,
 			});
 		}
 	}
@@ -771,11 +877,20 @@ export async function migrateSegments(params: {
 		const { ref, segment, namePrefix } = pending;
 		const existingId = savedFilterLookup.get(segmentLookupKey(ref));
 		if (!existingId) continue;
+		const source = segmentResultSource(ref, segment);
 
 		const targetingRules = ref.negated
 			? buildNegatedRules(segment)
 			: buildNonNegatedRules(segment);
-		if (targetingRules === null) continue;
+		if (targetingRules === null) {
+			results.push({
+				...source,
+				status: 'reused',
+				datadogId: existingId,
+				details: `Existing saved filter was not updated: ${UNSUPPORTED_SEGMENT_REASON}`,
+			});
+			continue;
+		}
 
 		const name = renderSavedFilterName(
 			segment.name,
@@ -783,7 +898,15 @@ export async function migrateSegments(params: {
 			ref.negated,
 			namePrefix,
 		);
-		if (name === null) continue;
+		if (name === null) {
+			results.push({
+				...source,
+				status: 'reused',
+				datadogId: existingId,
+				details: `Existing saved filter was not updated: name would exceed ${SAVED_FILTER_NAME_MAX_BYTES} bytes`,
+			});
+			continue;
+		}
 
 		const description = ref.negated
 			? segment.description
@@ -815,6 +938,13 @@ export async function migrateSegments(params: {
 				ddSite,
 			);
 			stats.updated++;
+			results.push({
+				...source,
+				status: 'reused',
+				datadogName: name,
+				datadogId: existingId,
+				details: 'Existing saved filter updated to match the segment',
+			});
 		} catch (err) {
 			const error = formatAxiosError(err);
 			savedFilterSpinner.warn(
@@ -824,6 +954,13 @@ export async function migrateSegments(params: {
 				segmentKey: ref.segmentKey,
 				envKey: ref.envKey,
 				error,
+			});
+			results.push({
+				...source,
+				status: 'failed',
+				datadogName: name,
+				datadogId: existingId,
+				details: `Failed to update existing saved filter: ${error}`,
 			});
 		}
 	}
@@ -836,6 +973,7 @@ export async function migrateSegments(params: {
 		savedFilterLookup,
 		segmentConstantLookup,
 		stats,
+		results,
 	};
 }
 
@@ -855,6 +993,7 @@ export async function planDryRunSegments(params: {
 	const savedFilterLookup = new Map<string, string>();
 	const segmentConstantLookup = new Map<string, boolean>();
 	const stats = createSegmentMigrationStats();
+	const results: SavedFilterResult[] = [];
 	const envKeys = [...envMapping.keys()];
 
 	const discoverSpinner = createSpinner(
@@ -871,6 +1010,7 @@ export async function planDryRunSegments(params: {
 			savedFilterLookup,
 			segmentConstantLookup,
 			stats,
+			results,
 		};
 	}
 
@@ -887,6 +1027,8 @@ export async function planDryRunSegments(params: {
 	let placeholderIndex = 0;
 	for (const ref of refs) {
 		const segment = segmentsByKey.get(ref.envKey)?.get(ref.segmentKey);
+		const preflight = preflightSegmentResult(ref, segment);
+		if (preflight) results.push(preflight);
 		if (!segment) continue; // fetch failed; already counted as skipped
 
 		if (segment.deleted) {
@@ -906,6 +1048,11 @@ export async function planDryRunSegments(params: {
 			: buildNonNegatedRules(segment);
 		if (targetingRules === null) {
 			stats.skipped++;
+			results.push({
+				...segmentResultSource(ref, segment),
+				status: 'skipped',
+				details: UNSUPPORTED_SEGMENT_REASON,
+			});
 			continue;
 		}
 
@@ -914,6 +1061,14 @@ export async function planDryRunSegments(params: {
 		placeholderIndex++;
 		stats.created++;
 		if (ref.negated) stats.negated++;
+		const name = renderSavedFilterName(segment.name, ref.envKey, ref.negated);
+		results.push({
+			...segmentResultSource(ref, segment),
+			status: 'created',
+			...(name ? { datadogName: name } : {}),
+			details:
+				'Planned without checking existing Datadog saved filters; an already-migrated saved filter would be reused instead',
+		});
 	}
 
 	planningSpinner.succeed(
@@ -924,5 +1079,6 @@ export async function planDryRunSegments(params: {
 		savedFilterLookup,
 		segmentConstantLookup,
 		stats,
+		results,
 	};
 }

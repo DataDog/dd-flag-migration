@@ -1,4 +1,5 @@
 import type { MigrationEnvironmentMapping } from '../datadog/types.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import type { DatadogSavedFilterMigrationStats } from './saved-filters.js';
 
 export interface DatadogMigrationFlagRecord {
@@ -31,6 +32,8 @@ export interface DatadogMigrationFile {
 	/** Keys of flags that already existed in the target org and were synced. */
 	syncedFlagKeys?: string[];
 	savedFilterMigration?: DatadogSavedFilterMigrationStats;
+	/** Per-saved-filter outcomes, reported on the "Saved Filters" sheet. */
+	savedFilters?: SavedFilterResult[];
 	flags: DatadogMigrationFlagRecord[];
 	environmentMapping: MigrationEnvironmentMapping[];
 }

@@ -143,6 +143,8 @@ export interface MigrationFile {
 	 * bucketing (planned in dry runs).
 	 */
 	replacedKeys?: string[];
+	/** Per-saved-filter outcomes, reported on the "Saved Filters" sheet. */
+	savedFilters?: import('../helpers/saved-filter-report.js').SavedFilterResult[];
 	flags: EppoFlag[];
 	environmentMapping: import('../datadog/types.js').MigrationEnvironmentMapping[];
 }

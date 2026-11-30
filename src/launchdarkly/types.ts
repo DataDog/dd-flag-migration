@@ -1,3 +1,5 @@
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
+
 // ─── LaunchDarkly Environment Type ──────────────────────────────────────────
 
 export interface LDEnvironment {
@@ -200,6 +202,8 @@ export interface LDMigrationFile {
 		skipped: number;
 		failures: Array<{ segmentKey: string; envKey: string; error: string }>;
 	};
+	/** Per-saved-filter outcomes, reported on the "Saved Filters" sheet. */
+	savedFilters?: SavedFilterResult[];
 	flags: LDFlag[];
 	environmentMapping: Array<{
 		sourceEnvId: string;

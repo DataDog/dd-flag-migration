@@ -67,6 +67,7 @@ import {
 	migrationFilename,
 } from '../helpers/migration-files.js';
 import { writeJsonOutput } from '../helpers/output.js';
+import type { SavedFilterResult } from '../helpers/saved-filter-report.js';
 import {
 	resolveMigrationTargetTags,
 	selectMigrationTagMode,
@@ -1172,6 +1173,7 @@ async function executeMigration(
 	let segmentConstantLookup = new Map<string, boolean>();
 	let phase1Subheader: string | undefined;
 	let segmentMigrationStats: LDMigrationFile['segmentMigration'];
+	let savedFilterResults: SavedFilterResult[] | undefined;
 	if (dryRun) {
 		try {
 			const segmentResult = await planDryRunSegments({
@@ -1182,6 +1184,7 @@ async function executeMigration(
 			});
 			savedFilterLookup = segmentResult.savedFilterLookup;
 			segmentConstantLookup = segmentResult.segmentConstantLookup;
+			savedFilterResults = segmentResult.results;
 		} catch (err) {
 			console.log(
 				chalk.yellow(
@@ -1216,6 +1219,7 @@ async function executeMigration(
 			savedFilterLookup = segmentResult.savedFilterLookup;
 			segmentConstantLookup = segmentResult.segmentConstantLookup;
 			segmentMigrationStats = segmentResult.stats;
+			savedFilterResults = segmentResult.results;
 			if (segmentResult.stats.discovered > 0) {
 				const {
 					created: sc,
@@ -1408,6 +1412,7 @@ async function executeMigration(
 					jsonArrayWrappedKeys.length > 0 ? jsonArrayWrappedKeys : undefined,
 				flagKeyMapping: flagKeyMappingsForReport(),
 				segmentMigration: segmentMigrationStats,
+				savedFilters: savedFilterResults,
 				flags: detailedFlags,
 				environmentMapping: environmentMappingArr,
 			};
@@ -2404,6 +2409,7 @@ async function executeMigration(
 			jsonArrayWrappedKeys.length > 0 ? jsonArrayWrappedKeys : undefined,
 		flagKeyMapping: flagKeyMappingsForReport(),
 		segmentMigration: segmentMigrationStats,
+		savedFilters: savedFilterResults,
 		flags: detailedFlags,
 		environmentMapping: environmentMappingArr,
 	};
@@ -2425,6 +2431,7 @@ async function executeMigration(
 				kind: f.kind,
 			})),
 			flagKeyMapping: flagKeyMappingsForReport(),
+			savedFilters: savedFilterResults,
 			environmentMapping: environmentMappingArr,
 			requests: dryRunRequests,
 		};

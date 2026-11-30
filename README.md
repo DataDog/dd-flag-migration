@@ -69,6 +69,15 @@ Credentials and the Datadog site are read from environment variables; see the cr
 
 When the migration completes, a record is saved to `~/.dd-flag-migration/migration-<timestamp>.json`. In interactive mode you'll be prompted to export results to an `.xlsx` file unless `--export` explicitly enables or disables export. In non-interactive mode pass `--export` to generate one.
 
+The `.xlsx` file has a tab for flag results and a **Saved Filters** tab. The Saved Filters tab lists each Eppo audience, LaunchDarkly segment (per environment, including negated `NOT` filters), or source-org saved filter, with its status:
+
+- **Created**: the tool added a new saved filter.
+- **Reused**: the tool found an existing saved filter for this source and updated it in place. For Datadog → Datadog migrations, this includes adopted saved filters.
+- **Skipped**: the tool did not write a saved filter. The Details column says why.
+- **Failed**: a request failed. The Details column has the error.
+
+The migration record stores the same results in `savedFilters`.
+
 ### Large migrations
 
 For large flag sets, you can split work across multiple runs, stop a run with **Ctrl+C** and resume it later, and check progress with `migration-status`. See [Handling large migrations](README-Large-Migrations.md).
