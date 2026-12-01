@@ -483,42 +483,54 @@ function displayedValues(value: unknown): string[] {
 
 /**
  * The percentage rollout that served an LD evaluation, from the migrated
- * snapshot of the flag. Matches rules by ID because LaunchDarkly may number
- * them differently than the API, and returns nothing when the rule is gone.
+ * snapshot of the flag, with the suffix of the Datadog allocation key
+ * `buildAllocations` gave it. Matches rules by ID because LaunchDarkly may
+ * number them differently than the API, and returns nothing when the rule is
+ * gone.
  */
 function servingRollout(
 	flag: LDFlag,
 	envKey: string,
 	reason: LDServedReason,
-): LDRollout | undefined {
+): { rollout: LDRollout | undefined; allocationSuffix: string } | undefined {
 	const envConfig = flag.environments?.[envKey];
 	if (!envConfig) return undefined;
-	if (reason.kind === 'FALLTHROUGH') return envConfig.fallthrough.rollout;
+	if (reason.kind === 'FALLTHROUGH') {
+		return {
+			rollout: envConfig.fallthrough.rollout,
+			allocationSuffix: '-fallthrough',
+		};
+	}
 	if (reason.kind !== 'RULE_MATCH') return undefined;
-	const rule =
+	const index =
 		reason.ruleId !== undefined
-			? envConfig.rules.find((r) => r._id === reason.ruleId)
-			: reason.ruleIndex !== undefined
-				? envConfig.rules[reason.ruleIndex]
-				: undefined;
-	return rule?.rollout;
+			? envConfig.rules.findIndex((r) => r._id === reason.ruleId)
+			: (reason.ruleIndex ?? -1);
+	const rule = envConfig.rules[index];
+	if (!rule) return undefined;
+	return { rollout: rule.rollout, allocationSuffix: `-rule-${index}` };
 }
 
 /**
  * True when LaunchDarkly served the value from a percentage rollout and
- * Datadog returned another variation of that rollout. Datadog buckets subjects
- * differently, so such a difference is expected; a Datadog value outside the
- * rollout is not.
+ * Datadog served another variation of that rollout from the allocation
+ * migrated from it. Datadog buckets subjects differently, so such a difference
+ * is expected. A Datadog value served by any other allocation or default, such
+ * as when Datadog's targeting no longer matches, is not.
  */
 export function isPercentageRolloutDifference(
 	flag: LDFlag,
 	envKey: string,
 	reason: LDServedReason | undefined,
 	ddResult: string,
+	ddAllocationKey: string | undefined,
 ): boolean {
-	if (!reason) return false;
-	const rollout = servingRollout(flag, envKey, reason);
+	if (!reason || !ddAllocationKey) return false;
+	const serving = servingRollout(flag, envKey, reason);
+	if (!serving) return false;
+	const { rollout, allocationSuffix } = serving;
 	if (!rollout || !isPercentageRollout(rollout)) return false;
+	if (!ddAllocationKey.endsWith(allocationSuffix)) return false;
 	return rollout.variations.some(
 		(v) =>
 			v.weight > 0 &&
@@ -538,7 +550,9 @@ export async function evaluateLDFlag(
 	datadogFlagKey = flag.key,
 	contextAttributes?: Record<string, SubjectAttributes>,
 	ldUserAttributes?: SubjectAttributes,
-): Promise<EvaluationResult & { reason?: LDServedReason }> {
+): Promise<
+	EvaluationResult & { reason?: LDServedReason; ddAllocationKey?: string }
+> {
 	const vtype = mapFlagType(flag);
 	const ddFlag = ddFlags[datadogFlagKey];
 	const ddStatus: DDStatus =
@@ -592,6 +606,9 @@ export async function evaluateLDFlag(
 			ddResult,
 			ddStatus,
 			...(reason ? { reason } : {}),
+			...(ddFlag?.allocationKey
+				? { ddAllocationKey: ddFlag.allocationKey }
+				: {}),
 		};
 	} catch (err) {
 		return {
@@ -618,6 +635,7 @@ export async function evaluateLDFlagAdvanced(
 	EvaluationResult & {
 		providerStatus: 'found' | 'not-found' | 'error';
 		reason?: LDServedReason;
+		ddAllocationKey?: string;
 	}
 > {
 	const ddFlag = ddFlags[datadogFlagKey];
@@ -692,6 +710,9 @@ export async function evaluateLDFlagAdvanced(
 			ddStatus,
 			providerStatus: 'found',
 			...(reason ? { reason } : {}),
+			...(ddFlag?.allocationKey
+				? { ddAllocationKey: ddFlag.allocationKey }
+				: {}),
 		};
 	} catch (err) {
 		return {

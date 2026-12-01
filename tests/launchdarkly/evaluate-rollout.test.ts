@@ -58,6 +58,8 @@ const rule = (id: string, rollout?: LDRollout) => ({
 });
 
 describe('isPercentageRolloutDifference', () => {
+	const fallthroughKey = 'checkout-production-fallthrough';
+
 	it('recognizes a default rule rollout', () => {
 		const flag = flagWith({ fallthrough: { rollout: fiftyFifty } });
 		expect(
@@ -66,6 +68,7 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				{ kind: 'FALLTHROUGH' },
 				'treatment',
+				fallthroughKey,
 			),
 		).toBe(true);
 	});
@@ -78,6 +81,58 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				{ kind: 'FALLTHROUGH' },
 				'holdout',
+				fallthroughKey,
+			),
+		).toBe(false);
+	});
+
+	it('requires Datadog to serve the allocation migrated from the rollout', () => {
+		// LaunchDarkly's rule served the rollout, but Datadog's targeting didn't
+		// match and served the default rule instead: real drift, not bucketing.
+		const flag = flagWith(
+			{ rules: [rule('split', fiftyFifty)], fallthrough: { variation: 0 } },
+			[false, true],
+		);
+		const reason = { kind: 'RULE_MATCH', ruleIndex: 0, ruleId: 'split' };
+		expect(
+			isPercentageRolloutDifference(
+				flag,
+				'production',
+				reason,
+				'false',
+				fallthroughKey,
+			),
+		).toBe(false);
+		expect(
+			isPercentageRolloutDifference(
+				flag,
+				'production',
+				reason,
+				'false',
+				'checkout-production-rule-0',
+			),
+		).toBe(true);
+		// A renamed Datadog flag keeps the allocation suffix.
+		expect(
+			isPercentageRolloutDifference(
+				flag,
+				'production',
+				reason,
+				'false',
+				'mobile-checkout-production-rule-0',
+			),
+		).toBe(true);
+	});
+
+	it('ignores a Datadog assignment without an allocation key', () => {
+		const flag = flagWith({ fallthrough: { rollout: fiftyFifty } });
+		expect(
+			isPercentageRolloutDifference(
+				flag,
+				'production',
+				{ kind: 'FALLTHROUGH' },
+				'treatment',
+				undefined,
 			),
 		).toBe(false);
 	});
@@ -86,12 +141,14 @@ describe('isPercentageRolloutDifference', () => {
 		const flag = flagWith({
 			rules: [rule('fixed'), rule('split', fiftyFifty)],
 		});
+		const ruleOne = 'checkout-production-rule-1';
 		expect(
 			isPercentageRolloutDifference(
 				flag,
 				'production',
 				{ kind: 'RULE_MATCH', ruleIndex: 0, ruleId: 'split' },
 				'treatment',
+				ruleOne,
 			),
 		).toBe(true);
 		expect(
@@ -100,6 +157,7 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				{ kind: 'RULE_MATCH', ruleIndex: 1, ruleId: 'fixed' },
 				'treatment',
+				ruleOne,
 			),
 		).toBe(false);
 		expect(
@@ -108,6 +166,7 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				{ kind: 'RULE_MATCH', ruleIndex: 1 },
 				'treatment',
+				ruleOne,
 			),
 		).toBe(true);
 		expect(
@@ -116,6 +175,7 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				{ kind: 'RULE_MATCH', ruleIndex: 1, ruleId: 'deleted' },
 				'treatment',
+				ruleOne,
 			),
 		).toBe(false);
 	});
@@ -127,7 +187,13 @@ describe('isPercentageRolloutDifference', () => {
 	])('ignores %s', (_label, reason, envKey) => {
 		const flag = flagWith({ fallthrough: { rollout: fiftyFifty } });
 		expect(
-			isPercentageRolloutDifference(flag, envKey, reason, 'treatment'),
+			isPercentageRolloutDifference(
+				flag,
+				envKey,
+				reason,
+				'treatment',
+				fallthroughKey,
+			),
 		).toBe(false);
 	});
 
@@ -148,6 +214,7 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				{ kind: 'FALLTHROUGH' },
 				'treatment',
+				fallthroughKey,
 			),
 		).toBe(false);
 	});
@@ -165,6 +232,7 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				fallthrough,
 				'{"a":2,"b":1}',
+				fallthroughKey,
 			),
 		).toBe(true);
 		expect(
@@ -173,6 +241,7 @@ describe('isPercentageRolloutDifference', () => {
 				'production',
 				fallthrough,
 				'{"value":["x","y"]}',
+				fallthroughKey,
 			),
 		).toBe(true);
 	});
@@ -193,7 +262,11 @@ describe('LaunchDarkly evaluation reasons', () => {
 		variationDetail: jest.fn(async () => detail),
 	} as unknown as LDClient;
 	const ddFlags = {
-		checkout: { variationValue: 'control', variationType: 'STRING' },
+		checkout: {
+			variationValue: 'control',
+			variationType: 'STRING',
+			allocationKey: 'checkout-production-rule-1',
+		},
 	};
 
 	it('returns the serving rule from basic evaluation', async () => {
@@ -210,6 +283,7 @@ describe('LaunchDarkly evaluation reasons', () => {
 			ddResult: 'control',
 			ddStatus: 'assigned',
 			reason: { kind: 'RULE_MATCH', ruleIndex: 1, ruleId: 'split' },
+			ddAllocationKey: 'checkout-production-rule-1',
 		});
 	});
 
@@ -226,6 +300,7 @@ describe('LaunchDarkly evaluation reasons', () => {
 		expect(result).toMatchObject({
 			providerStatus: 'found',
 			reason: { kind: 'RULE_MATCH', ruleIndex: 1, ruleId: 'split' },
+			ddAllocationKey: 'checkout-production-rule-1',
 		});
 	});
 });

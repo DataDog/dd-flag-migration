@@ -200,7 +200,7 @@ The report compares current configuration and does not identify which platform c
 
 See [Step 2 — Evaluate the migration](README.md#step-2--evaluate-the-migration) for the general workflow and options. Results show the LaunchDarkly value next to the Datadog value. Single-flag evaluation (**A flag**) isn't available for LaunchDarkly yet; evaluate **A migration** instead.
 
-When LaunchDarkly serves a test case from a [percentage rollout](#flags-that-are-migrated-with-adjustments) and Datadog returns another variation of the same rollout, the difference is expected: the row is still shown as a difference, with a note, and the summary counts these differences. A Datadog value that the rollout doesn't serve is not marked. The rollout is looked up in the flag as it was when migrated, so rollouts added in LaunchDarkly since then are not marked until you re-migrate.
+When LaunchDarkly serves a test case from a [percentage rollout](#flags-that-are-migrated-with-adjustments) and Datadog serves another variation of the same rollout from the targeting filter migrated from it, the difference is expected: the row is still shown as a difference, with a note, and the summary counts these differences. A Datadog value that the rollout doesn't serve, or that another targeting filter or the default variation serves (for example, because the test case no longer matches the migrated targeting in Datadog), is not marked. The rollout is looked up in the flag as it was when migrated, so rollouts added in LaunchDarkly since then are not marked until you re-migrate.
 
 ### Evaluation credentials
 

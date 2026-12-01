@@ -1249,12 +1249,14 @@ async function main(): Promise<void> {
 		? new Map(migration.flags.map((f) => [f.key, f]))
 		: null;
 
-	// A difference served by a migrated percentage rollout is expected, since
-	// Datadog buckets subjects differently from LaunchDarkly.
+	// A difference served by a migrated percentage rollout, in LaunchDarkly and
+	// from its allocation in Datadog, is expected, since Datadog buckets subjects
+	// differently from LaunchDarkly.
 	const ldPercentageRollout = (
 		flagKey: string,
 		result: {
 			reason?: LDServedReason;
+			ddAllocationKey?: string;
 			ddResult: string;
 			ddStatus: DDStatus;
 			error?: string;
@@ -1271,6 +1273,7 @@ async function main(): Promise<void> {
 				sourceEnvId,
 				result.reason,
 				result.ddResult,
+				result.ddAllocationKey,
 			)
 			? { percentageRollout: true }
 			: {};
@@ -1392,7 +1395,11 @@ async function main(): Promise<void> {
 						tc.contextAttributes,
 						tc.ldUserAttributes,
 					);
-					const { reason: _reason, ...result } = evalResult;
+					const {
+						reason: _reason,
+						ddAllocationKey: _ddAllocationKey,
+						...result
+					} = evalResult;
 					const match =
 						result.providerStatus === 'found' &&
 						result.ddStatus === 'assigned' &&
@@ -1420,7 +1427,11 @@ async function main(): Promise<void> {
 						tc.contextAttributes,
 						tc.ldUserAttributes,
 					);
-					const { reason: _reason, ...result } = evalResult;
+					const {
+						reason: _reason,
+						ddAllocationKey: _ddAllocationKey,
+						...result
+					} = evalResult;
 					const match =
 						!result.error &&
 						result.ddStatus === 'assigned' &&
