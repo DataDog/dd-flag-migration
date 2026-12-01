@@ -8,6 +8,19 @@ Use the term "targeting filters" or "targeting" instead of "allocations" in cust
 
 Don't use "split" as a noun in customer-facing text (READMEs, CLI output, reports, and failure or skip reasons); customers don't know the term. Say "percentage rollout", or describe the behavior, such as "variation weights" or "a targeting filter that serves more than one variation". The verb is fine ("splits traffic by `visitor_id`"). Code identifiers, comments, and API fields such as `splits` may keep the name.
 
+## README changes
+
+These rules apply to `README.md` and to the guides, such as `README-LaunchDarkly.md`.
+
+- Write in [ASD-STE100](https://www.asd-ste100.org/) Simplified Technical English. Use short sentences, active voice, and one instruction per sentence.
+- Be concise. Write only what the reader needs to do the task or to understand the result.
+- Do not explain what the CLI already shows. For example, do not explain hotkeys, filtering, or prompts.
+- Do not explain failure or skip reasons that the migration report already gives.
+- Do not write long paragraphs about edge cases. Mention an edge case in one sentence only if the CLI gives no clear feedback about it.
+- Put provider-specific details in the guide for that provider, not in `README.md`.
+
+Bad example: a paragraph that lists each condition that causes a flag with a Skipped or Failed saved filter to fail. The flag results already give the reason for each flag. Write one sentence at most, for example: "A flag fails if its targeting uses a saved filter that is Skipped or Failed."
+
 ## CLI boolean options
 
 All CLI boolean options must preserve three states at the parsing layer (`boolean | undefined`):
