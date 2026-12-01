@@ -24,6 +24,8 @@ export interface FlagTestResult {
 	match: boolean;
 	error?: string;
 	providerStatus: 'found' | 'not-found' | 'error' | 'not-evaluated';
+	/** The difference comes from a percentage rollout; see classifyRow. */
+	percentageRollout?: boolean;
 }
 
 export interface TableRow {
@@ -146,6 +148,7 @@ function buildResultsTableLines(
 				match: tr.match,
 				ddMigrationMetadata: row.ddMigrationMetadata,
 				provider: isLD ? 'launchdarkly' : 'eppo',
+				percentageRollout: tr.percentageRollout,
 			});
 			classifiedResults.push(classified);
 

@@ -8,14 +8,32 @@ import type {
 } from '../types.js';
 import {
 	isLaunchDarklyKeyAttribute,
+	isPercentageRollout,
 	mapFlagType,
 	normalizeLaunchDarklyAttribute,
 } from './helpers/migration.js';
-import type { LDClause, LDFlag } from './types.js';
+import type { LDClause, LDFlag, LDRollout } from './types.js';
 
 type LDClient = LDSdk.LDClient;
 
 export type { LDClient };
+
+/** The parts of an LD evaluation reason that identify the serving rule. */
+export type LDServedReason = Pick<
+	LDSdk.LDEvaluationReason,
+	'kind' | 'ruleIndex' | 'ruleId'
+>;
+
+function servedReason(
+	reason: LDSdk.LDEvaluationReason | null | undefined,
+): LDServedReason | undefined {
+	if (!reason) return undefined;
+	return {
+		kind: reason.kind,
+		...(reason.ruleIndex !== undefined ? { ruleIndex: reason.ruleIndex } : {}),
+		...(reason.ruleId !== undefined ? { ruleId: reason.ruleId } : {}),
+	};
+}
 
 // ─── Test Case Generation ─────────────────────────────────────────────────────
 
@@ -455,6 +473,59 @@ function sortKeys(value: unknown): unknown {
 	return value;
 }
 
+/** Every string the evaluation table can show for a variation value. */
+function displayedValues(value: unknown): string[] {
+	const values = [String(value), JSON.stringify(sortKeys(value))];
+	// Top-level JSON arrays are migrated wrapped as { "value": [...] }.
+	if (Array.isArray(value)) values.push(JSON.stringify(sortKeys({ value })));
+	return values;
+}
+
+/**
+ * The percentage rollout that served an LD evaluation, from the migrated
+ * snapshot of the flag. Matches rules by ID because LaunchDarkly may number
+ * them differently than the API, and returns nothing when the rule is gone.
+ */
+function servingRollout(
+	flag: LDFlag,
+	envKey: string,
+	reason: LDServedReason,
+): LDRollout | undefined {
+	const envConfig = flag.environments?.[envKey];
+	if (!envConfig) return undefined;
+	if (reason.kind === 'FALLTHROUGH') return envConfig.fallthrough.rollout;
+	if (reason.kind !== 'RULE_MATCH') return undefined;
+	const rule =
+		reason.ruleId !== undefined
+			? envConfig.rules.find((r) => r._id === reason.ruleId)
+			: reason.ruleIndex !== undefined
+				? envConfig.rules[reason.ruleIndex]
+				: undefined;
+	return rule?.rollout;
+}
+
+/**
+ * True when LaunchDarkly served the value from a percentage rollout and
+ * Datadog returned another variation of that rollout. Datadog buckets subjects
+ * differently, so such a difference is expected; a Datadog value outside the
+ * rollout is not.
+ */
+export function isPercentageRolloutDifference(
+	flag: LDFlag,
+	envKey: string,
+	reason: LDServedReason | undefined,
+	ddResult: string,
+): boolean {
+	if (!reason) return false;
+	const rollout = servingRollout(flag, envKey, reason);
+	if (!rollout || !isPercentageRollout(rollout)) return false;
+	return rollout.variations.some(
+		(v) =>
+			v.weight > 0 &&
+			displayedValues(flag.variations[v.variation]?.value).includes(ddResult),
+	);
+}
+
 // ─── Flag Evaluation ──────────────────────────────────────────────────────────
 
 export async function evaluateLDFlag(
@@ -467,7 +538,7 @@ export async function evaluateLDFlag(
 	datadogFlagKey = flag.key,
 	contextAttributes?: Record<string, SubjectAttributes>,
 	ldUserAttributes?: SubjectAttributes,
-): Promise<EvaluationResult> {
+): Promise<EvaluationResult & { reason?: LDServedReason }> {
 	const vtype = mapFlagType(flag);
 	const ddFlag = ddFlags[datadogFlagKey];
 	const ddStatus: DDStatus =
@@ -497,11 +568,13 @@ export async function evaluateLDFlag(
 						? {}
 						: '';
 
-		const ldValue = await ldClient.variation(
+		const detail = await ldClient.variationDetail(
 			flag.key,
 			context as LDSdk.LDContext,
 			defaultValue,
 		);
+		const ldValue = (detail as { value: unknown }).value;
+		const reason = servedReason(detail.reason);
 
 		if (vtype === 'JSON') {
 			providerResult = JSON.stringify(sortKeys(ldValue));
@@ -514,7 +587,12 @@ export async function evaluateLDFlag(
 			ddResult = ddFlag !== undefined ? String(ddFlag.variationValue) : '';
 		}
 
-		return { providerResult, ddResult, ddStatus };
+		return {
+			providerResult,
+			ddResult,
+			ddStatus,
+			...(reason ? { reason } : {}),
+		};
 	} catch (err) {
 		return {
 			providerResult: 'ERROR',
@@ -537,7 +615,10 @@ export async function evaluateLDFlagAdvanced(
 	contextAttributes?: Record<string, SubjectAttributes>,
 	ldUserAttributes?: SubjectAttributes,
 ): Promise<
-	EvaluationResult & { providerStatus: 'found' | 'not-found' | 'error' }
+	EvaluationResult & {
+		providerStatus: 'found' | 'not-found' | 'error';
+		reason?: LDServedReason;
+	}
 > {
 	const ddFlag = ddFlags[datadogFlagKey];
 	const ddStatus: DDStatus =
@@ -604,7 +685,14 @@ export async function evaluateLDFlagAdvanced(
 			ddResult = '';
 		}
 
-		return { providerResult, ddResult, ddStatus, providerStatus: 'found' };
+		const reason = servedReason(detail.reason);
+		return {
+			providerResult,
+			ddResult,
+			ddStatus,
+			providerStatus: 'found',
+			...(reason ? { reason } : {}),
+		};
 	} catch (err) {
 		return {
 			providerResult: 'ERROR',

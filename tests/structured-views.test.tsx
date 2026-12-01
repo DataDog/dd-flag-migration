@@ -106,5 +106,31 @@ describe('structured static views', () => {
 		expect(output).toContain('0 error');
 		expect(output).toContain('2 flag(s)');
 		expect(output).toContain('3 evaluation(s)');
+		expect(output).not.toContain('percentage rollout');
+	});
+
+	it('explains differences served by percentage rollouts', () => {
+		const rolloutRows: TableRow[] = [
+			{
+				...rows[0],
+				testResults: rows[0].testResults.map((result) =>
+					result.match ? result : { ...result, percentageRollout: true },
+				),
+			},
+		];
+		const table = stripAnsi(
+			render(
+				<ResultsTable rows={rolloutRows} providerLabel="LaunchDarkly" />,
+			).lastFrame() ?? '',
+		);
+		expect(table).toContain('Percentage rollout: Datadog buckets subjects');
+
+		const summary = stripAnsi(
+			render(<EvaluationSummary rows={rolloutRows} />).lastFrame() ?? '',
+		);
+		expect(summary).toContain(
+			'1 difference(s) in 1 flag(s) came from percentage rollouts.',
+		);
+		expect(summary).toContain('Fully roll out these flags in LaunchDarkly');
 	});
 });

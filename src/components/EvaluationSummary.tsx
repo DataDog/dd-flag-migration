@@ -25,6 +25,10 @@ function buildEvaluationSummaryLines(rows: TableRow[]): LineItem[] {
 			(t) => !t.match && !t.error && t.ddStatus === 'assigned',
 		),
 	).length;
+	const rolloutDiffs = allResults.filter((r) => r.percentageRollout).length;
+	const flagsWithRolloutDiff = rows.filter((r) =>
+		r.testResults.some((t) => t.percentageRollout),
+	).length;
 
 	let summary = `  ${chalk.green(String(matched))} match  ${chalk.yellow(String(differed))} differ  ${chalk.red(String(errored))} error`;
 	if (notAssigned > 0)
@@ -52,6 +56,19 @@ function buildEvaluationSummaryLines(rows: TableRow[]): LineItem[] {
 			),
 		});
 		lines.push({ id: 'blank-after-diff', text: ' ' });
+	}
+
+	if (rolloutDiffs > 0) {
+		lines.push({
+			id: 'rollout-note',
+			text: chalk.yellow(
+				`  ${rolloutDiffs} difference(s) in ${flagsWithRolloutDiff} flag(s) came from percentage rollouts.\n` +
+					'  Datadog buckets subjects differently from LaunchDarkly, so some subjects get a different\n' +
+					'  variation. Fully roll out these flags in LaunchDarkly before switching to keep every\n' +
+					'  subject on its variation.',
+			),
+		});
+		lines.push({ id: 'blank-after-rollout', text: ' ' });
 	}
 
 	return lines;

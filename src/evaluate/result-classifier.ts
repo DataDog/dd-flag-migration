@@ -19,6 +19,11 @@ export interface ClassifiedRow {
 
 // ─── classifyRow ──────────────────────────────────────────────────────────────
 
+/** Only LaunchDarkly evaluations mark percentage rollout differences. */
+export const PERCENTAGE_ROLLOUT_NOTE =
+	'Percentage rollout: Datadog buckets subjects differently from LaunchDarkly, ' +
+	'so a different variation is expected';
+
 /**
  * Classifies an evaluation result row into a color and notes message.
  *
@@ -30,7 +35,7 @@ export interface ClassifiedRow {
  * 5. ddStatus === 'not-assigned' → notInDD
  * 6. Determine provenance (created by earlier migration vs. manually created)
  *    - inMigrationFile && match → match
- *    - inMigrationFile && !match → diff
+ *    - inMigrationFile && !match → diff (noted when served by a percentage rollout)
  *    - !inMigrationFile && match → notMigrated
  *    - !inMigrationFile && !match → drift
  */
@@ -43,6 +48,8 @@ export function classifyRow(input: {
 	match: boolean;
 	ddMigrationMetadata?: MigrationMetadata;
 	provider: 'launchdarkly' | 'eppo';
+	/** The source served a percentage rollout and Datadog another of its variations. */
+	percentageRollout?: boolean;
 }): ClassifiedRow {
 	// Step 1: Provider was not called — only valid when the flag is absent from DD
 	if (input.providerStatus === 'not-evaluated') {
@@ -109,7 +116,7 @@ export function classifyRow(input: {
 	if (input.inMigrationFile && !input.match) {
 		return {
 			color: 'diff',
-			notes: '',
+			notes: input.percentageRollout ? PERCENTAGE_ROLLOUT_NOTE : '',
 		};
 	}
 

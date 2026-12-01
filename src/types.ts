@@ -50,4 +50,6 @@ export interface EvaluationExportRow {
 	inMigrationFile: boolean;
 	providerStatus: 'found' | 'not-found' | 'error' | 'not-evaluated';
 	ddMigrationMetadata?: MigrationMetadata;
+	/** The difference comes from a percentage rollout; see classifyRow. */
+	percentageRollout?: boolean;
 }

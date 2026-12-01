@@ -84,7 +84,9 @@ import {
 	evaluateLDFlag,
 	evaluateLDFlagAdvanced,
 	initializeLaunchDarkly,
+	isPercentageRolloutDifference,
 	type LDClient,
+	type LDServedReason,
 } from './launchdarkly/evaluate.js';
 import { mapFlagType } from './launchdarkly/helpers/migration.js';
 import type { LDFlag, LDMigrationFile } from './launchdarkly/types.js';
@@ -349,7 +351,12 @@ async function selectDDEnvironment(
 	appKey: string,
 	site: string,
 	flagEnvironment?: string,
-): Promise<{ ddEnvName: string; envId: string; sourceEnvName: string }> {
+): Promise<{
+	ddEnvName: string;
+	envId: string;
+	sourceEnvId: string;
+	sourceEnvName: string;
+}> {
 	if (environmentMapping.length === 0) {
 		throw new Error(
 			'No environment mapping found in migration file. Re-run the migration first.',
@@ -406,10 +413,11 @@ async function selectDDEnvironment(
 	}
 
 	const envId = chosen.datadogEnvId;
+	const sourceEnvId = String(chosen.sourceEnvId);
 	const sourceEnvName = chosen.sourceEnvName;
 
 	const ddEnvName = matched.queries[0];
-	return { ddEnvName, envId, sourceEnvName };
+	return { ddEnvName, envId, sourceEnvId, sourceEnvName };
 }
 
 // ─── Datadog Flag Fetching ───────────────────────────────────────────────────
@@ -1026,6 +1034,7 @@ async function main(): Promise<void> {
 	const {
 		ddEnvName: ddEnv,
 		envId: ddEnvId,
+		sourceEnvId,
 		sourceEnvName,
 	} = await selectDDEnvironment(
 		migration.environmentMapping ?? [],
@@ -1240,6 +1249,33 @@ async function main(): Promise<void> {
 		? new Map(migration.flags.map((f) => [f.key, f]))
 		: null;
 
+	// A difference served by a migrated percentage rollout is expected, since
+	// Datadog buckets subjects differently from LaunchDarkly.
+	const ldPercentageRollout = (
+		flagKey: string,
+		result: {
+			reason?: LDServedReason;
+			ddResult: string;
+			ddStatus: DDStatus;
+			error?: string;
+		},
+		match: boolean,
+	): { percentageRollout?: true } => {
+		const ldFlag = ldFlagByKey?.get(flagKey);
+		return !match &&
+			!result.error &&
+			result.ddStatus === 'assigned' &&
+			ldFlag !== undefined &&
+			isPercentageRolloutDifference(
+				ldFlag,
+				sourceEnvId,
+				result.reason,
+				result.ddResult,
+			)
+			? { percentageRollout: true }
+			: {};
+	};
+
 	for (const { flagKey, testCases } of flagTestCases) {
 		const inMigrationFile = migrationFileKeys.has(flagKey);
 		const datadogFlagKey = ldDatadogKeyBySource?.get(flagKey) ?? flagKey;
@@ -1356,14 +1392,17 @@ async function main(): Promise<void> {
 						tc.contextAttributes,
 						tc.ldUserAttributes,
 					);
+					const { reason: _reason, ...result } = evalResult;
+					const match =
+						result.providerStatus === 'found' &&
+						result.ddStatus === 'assigned' &&
+						!result.error &&
+						result.providerResult === result.ddResult;
 					testResults.push({
 						testCase: tc,
-						...evalResult,
-						match:
-							evalResult.providerStatus === 'found' &&
-							evalResult.ddStatus === 'assigned' &&
-							!evalResult.error &&
-							evalResult.providerResult === evalResult.ddResult,
+						...result,
+						match,
+						...ldPercentageRollout(flagKey, evalResult, match),
 					});
 				} else {
 					// Basic LD mode
@@ -1381,16 +1420,19 @@ async function main(): Promise<void> {
 						tc.contextAttributes,
 						tc.ldUserAttributes,
 					);
+					const { reason: _reason, ...result } = evalResult;
+					const match =
+						!result.error &&
+						result.ddStatus === 'assigned' &&
+						result.providerResult === result.ddResult;
 					testResults.push({
 						testCase: tc,
-						...evalResult,
-						match:
-							!evalResult.error &&
-							evalResult.ddStatus === 'assigned' &&
-							evalResult.providerResult === evalResult.ddResult,
+						...result,
+						match,
 						// Basic mode has no FLAG_NOT_FOUND detection; providerStatus is
 						// always 'found' or 'error' — missing flags show as match/diff.
-						providerStatus: evalResult.error ? 'error' : 'found',
+						providerStatus: result.error ? 'error' : 'found',
+						...ldPercentageRollout(flagKey, evalResult, match),
 					});
 				}
 			} else {
@@ -1522,6 +1564,7 @@ async function main(): Promise<void> {
 			inMigrationFile: row.inMigrationFile,
 			providerStatus: tr.providerStatus,
 			ddMigrationMetadata: row.ddMigrationMetadata,
+			...(tr.percentageRollout ? { percentageRollout: true } : {}),
 		}));
 	});
 

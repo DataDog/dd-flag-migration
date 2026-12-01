@@ -200,6 +200,8 @@ The report compares current configuration and does not identify which platform c
 
 See [Step 2 — Evaluate the migration](README.md#step-2--evaluate-the-migration) for the general workflow and options. Results show the LaunchDarkly value next to the Datadog value. Single-flag evaluation (**A flag**) isn't available for LaunchDarkly yet; evaluate **A migration** instead.
 
+When LaunchDarkly serves a test case from a [percentage rollout](#flags-that-are-migrated-with-adjustments) and Datadog returns another variation of the same rollout, the difference is expected: the row is still shown as a difference, with a note, and the summary counts these differences. A Datadog value that the rollout doesn't serve is not marked. The rollout is looked up in the flag as it was when migrated, so rollouts added in LaunchDarkly since then are not marked until you re-migrate.
+
 ### Evaluation credentials
 
 | Variable | Required when | Where to find it |
@@ -292,9 +294,9 @@ New flags are checked in every mapped environment. When you re-migrate a flag th
 | Feature | How it's handled |
 |---|---|
 | Dependent flags (prerequisites) | Datadog does not enforce flag prerequisites. Flags that depend on another flag being in a specific state are migrated with a warning, since the prerequisite relationship is not preserved. |
+| Percentage rollouts | Datadog buckets subjects differently from LaunchDarkly, so after a percentage rollout is migrated, some subjects will get a different variation when your application switches to Datadog. This happens once, at the switch; assignments are stable afterward. Flags with a percentage rollout that serves more than one variation in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are migrated with a warning that names each rollout. To keep every subject on its variation, fully roll out the flag in LaunchDarkly before switching. Percentage rollouts that [Datadog can't bucket by the same unit](#flags-that-are-skipped) are skipped instead. |
 | JSON variants that are top-level arrays | Datadog requires JSON variant values to be objects. Array-valued variants are automatically wrapped: `[...]` becomes `{ "value": [...] }`. A warning is recorded in the migration results. |
 | JSON flag schemas | LaunchDarkly exposes no flag schema, so re-migrating a JSON flag clears any schema in Datadog. |
-| Percentage rollouts | Datadog buckets subjects differently from LaunchDarkly, so after a percentage rollout is migrated, some subjects will get a different variation when your application switches to Datadog. This happens once, at the switch; assignments are stable afterward. Flags with a percentage rollout that serves more than one variation in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are migrated with a warning that names each rollout. To keep every subject on its variation, fully roll out the flag in LaunchDarkly before switching. Percentage rollouts that [Datadog can't bucket by the same unit](#flags-that-are-skipped) are skipped instead. |
 
 ### Features with limited evaluation support
 
