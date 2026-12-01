@@ -201,6 +201,8 @@ export interface LDMigrationFile {
 	skippedFlags?: Array<{ key: string; reason: string }>;
 	syncedFlagKeys?: string[];
 	jsonArrayWrappedKeys?: string[];
+	/** Per-flag warnings for flags that were still migrated, such as prerequisites. */
+	flagWarnings?: Array<{ key: string; warning: string }>;
 	flagKeyMapping?: Array<{ sourceKey: string; datadogKey: string }>;
 	segmentMigration?: {
 		discovered: number;

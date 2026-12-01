@@ -264,8 +264,29 @@ export function resolveSegmentMatch(
 export interface SkipResult {
 	skip: boolean;
 	reason?: string;
-	warn?: string;
+	/** Warnings for a flag that is migrated anyway, in the order found. */
+	warnings?: string[];
 	hasProgressiveRollout?: boolean;
+}
+
+/** True when a rollout serves more than one variation. */
+export function isPercentageRollout(rollout: LDRollout | undefined): boolean {
+	return (rollout?.variations.filter((v) => v.weight > 0).length ?? 0) >= 2;
+}
+
+/**
+ * Datadog buckets subjects differently from LaunchDarkly, so a migrated
+ * percentage rollout reassigns some subjects once, when the application
+ * switches to the Datadog SDK.
+ */
+export function percentageRolloutWarning(locations: string[]): string {
+	return (
+		`Percentage rollout in ${locations.join(', ')}: Datadog buckets subjects ` +
+		'differently from LaunchDarkly, so some subjects will get a different ' +
+		'variation when you switch to Datadog. To keep every subject on its ' +
+		'variation, fully roll out the flag in LaunchDarkly and re-migrate it before ' +
+		'switching'
+	);
 }
 
 /**
@@ -280,9 +301,7 @@ function unsupportedBucketBy(
 	rollout: LDRollout | undefined,
 	location: string,
 ): string | undefined {
-	if (!rollout) return undefined;
-	const servedVariations = rollout.variations.filter((v) => v.weight > 0);
-	if (servedVariations.length < 2) return undefined;
+	if (!rollout || !isPercentageRollout(rollout)) return undefined;
 	const manualFix =
 		'so subjects would get different variations. Change the rollout to bucket by the user key in LaunchDarkly, or migrate this flag manually';
 	const contextKind = rollout.contextKind ?? 'user';
@@ -299,7 +318,8 @@ function unsupportedBucketBy(
 /** Check if a flag should be skipped, checking only the selected environments */
 export function shouldSkipFlag(flag: LDFlag, envNames: string[]): SkipResult {
 	let hasProgressiveRollout = false;
-	let warn: string | undefined;
+	let hasPrerequisites = false;
+	const rolloutLocations: string[] = [];
 
 	for (const envName of envNames) {
 		const envConfig = flag.environments?.[envName];
@@ -315,6 +335,9 @@ export function shouldSkipFlag(flag: LDFlag, envNames: string[]): SkipResult {
 			`The default rule in ${envName}`,
 		);
 		if (fallthroughBucketBy) return { skip: true, reason: fallthroughBucketBy };
+		if (isPercentageRollout(envConfig.fallthrough.rollout)) {
+			rolloutLocations.push(`the default rule in ${envName}`);
+		}
 
 		for (let ri = 0; ri < envConfig.rules.length; ri++) {
 			const rule = envConfig.rules[ri];
@@ -333,22 +356,29 @@ export function shouldSkipFlag(flag: LDFlag, envNames: string[]): SkipResult {
 				}
 			}
 
-			const ruleBucketBy = unsupportedBucketBy(
-				rule.rollout,
-				`${rule.description ? `Rule "${rule.description}"` : `Rule ${ri + 1}`} in ${envName}`,
-			);
+			const ruleLocation = `${rule.description ? `Rule "${rule.description}"` : `Rule ${ri + 1}`} in ${envName}`;
+			const ruleBucketBy = unsupportedBucketBy(rule.rollout, ruleLocation);
 			if (ruleBucketBy) return { skip: true, reason: ruleBucketBy };
+			if (isPercentageRollout(rule.rollout)) {
+				rolloutLocations.push(ruleLocation);
+			}
 		}
 
 		// Prerequisites — migrate but warn
-		if (envConfig.prerequisites.length > 0) {
-			warn ??= 'Flag has prerequisites which are not enforced in Datadog';
-		}
+		if (envConfig.prerequisites.length > 0) hasPrerequisites = true;
+	}
+
+	const warnings: string[] = [];
+	if (hasPrerequisites) {
+		warnings.push('Flag has prerequisites which are not enforced in Datadog');
+	}
+	if (rolloutLocations.length > 0) {
+		warnings.push(percentageRolloutWarning(rolloutLocations));
 	}
 
 	return {
 		skip: false,
-		...(warn ? { warn } : {}),
+		...(warnings.length > 0 ? { warnings } : {}),
 		...(hasProgressiveRollout ? { hasProgressiveRollout } : {}),
 	};
 }

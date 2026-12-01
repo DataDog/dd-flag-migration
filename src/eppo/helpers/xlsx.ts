@@ -297,6 +297,7 @@ export async function exportEvaluationToXlsx(
 			match: r.match,
 			ddMigrationMetadata: r.ddMigrationMetadata,
 			provider,
+			percentageRollout: r.percentageRollout,
 		}),
 	);
 

@@ -41,7 +41,7 @@ When migrating from LaunchDarkly, the [general migration workflow](README.md#ste
 4. **Select flags** — existing Datadog flags are marked with a checkmark. Selected flags are updated from LaunchDarkly, including their targeting in mapped environments where the source flag is enabled
 5. **Choose a distribution channel** — keep each flag's current channel automatically, or explicitly use Client, Server, or All for every selected flag
 
-The tool translates LaunchDarkly targeting rules, individual user targets, percentage rollouts, and fallthrough variations into equivalent Datadog targeting filters. Before migrating flags, the tool runs a segment migration phase that converts referenced LaunchDarkly segments into Datadog saved filters and substitutes them into targeting rules. Flags whose migrated targeting uses a segment that couldn't be migrated fail, even if they also use unsupported operators (`before`, `after`) or split rollouts that Datadog can't bucket the same way. Otherwise, flags with those unsupported features in the default rule or an enabled rule of a checked environment are automatically skipped with an explanation (see [Unsupported features](#unsupported-features) for which rules and environments are checked). Flags with prerequisites are migrated with a warning, since Datadog does not enforce prerequisites.
+The tool translates LaunchDarkly targeting rules, individual user targets, percentage rollouts, and fallthrough variations into equivalent Datadog targeting filters. Before migrating flags, the tool runs a segment migration phase that converts referenced LaunchDarkly segments into Datadog saved filters and substitutes them into targeting rules. Flags whose migrated targeting uses a segment that couldn't be migrated fail, even if they also use unsupported operators (`before`, `after`) or percentage rollouts that Datadog can't bucket the same way. Otherwise, flags with those unsupported features in the default rule or an enabled rule of a checked environment are automatically skipped with an explanation (see [Unsupported features](#unsupported-features) for which rules and environments are checked). Flags with prerequisites are migrated with a warning, since Datadog does not enforce prerequisites. Flags with percentage rollouts bucketed by the user key are migrated with a warning, since some subjects will get a different variation when you switch to Datadog (see [Flags that are migrated with adjustments](#flags-that-are-migrated-with-adjustments)).
 
 In **Auto** distribution-channel mode, existing flags keep their current channel and new flags use Datadog's default. Semantic-version targeting is supported by both client and server SDKs, so it does not change the channel. Explicit Client, Server, and All modes set the corresponding channel on every selected flag.
 
@@ -200,6 +200,8 @@ The report compares current configuration and does not identify which platform c
 
 See [Step 2 — Evaluate the migration](README.md#step-2--evaluate-the-migration) for the general workflow and options. Results show the LaunchDarkly value next to the Datadog value. Single-flag evaluation (**A flag**) isn't available for LaunchDarkly yet; evaluate **A migration** instead.
 
+When LaunchDarkly serves a test case from a [percentage rollout](#flags-that-are-migrated-with-adjustments) and Datadog serves another variation of the same rollout from the targeting filter migrated from it, the difference is expected: the row is still shown as a difference, with a note, and the summary counts these differences. A Datadog value that the rollout doesn't serve, or that another targeting filter or the default variation serves (for example, because the test case no longer matches the migrated targeting in Datadog), is not marked. The rollout is looked up in the flag as it was last migrated, not as it is in LaunchDarkly now. Rollouts added in LaunchDarkly since then are not marked, and a rollout changed since then (for example, fully rolled out) is still compared as migrated, so its differences can be marked even though Datadog is out of date. Re-migrate after changing a rollout, then evaluate again.
+
 ### Evaluation credentials
 
 | Variable | Required when | Where to find it |
@@ -248,7 +250,29 @@ Some LaunchDarkly features have no direct equivalent in Datadog. The tool handle
 | Date targeting (`before` / `after` operators) | Date-based targeting conditions have no equivalent in Datadog targeting filters. Flags with these operators in an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). |
 | Archived flags | Archived flags are excluded from the migration entirely. |
 | Progressive rollouts that are still running | When the default rule or an enabled rule in a [checked environment](#flags-that-fail-migration) uses a progressive rollout, the tool checks the flag's LaunchDarkly release. Flags whose release is in progress, or whose release status can't be checked, are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). |
-| Percentage rollouts bucketed by an attribute other than the user key (`bucketBy`), or by a context kind other than `user` | Datadog buckets subjects by their targeting key, so subjects would get different variations. Flags with such a split in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). A rollout without a context kind treats `bucketBy` as a literal attribute name, so `bucketBy: "/key"` is skipped too. Rollouts that serve a single variation are not affected. |
+| Percentage rollouts with `bucketBy` | Datadog has no `bucketBy` attribute, so users who share that attribute's value would no longer get the same variation (see [Rollouts bucketed by another attribute](#rollouts-bucketed-by-another-attribute)). Flags with a percentage rollout bucketed by an attribute other than the user key in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). A rollout without a context kind treats `bucketBy` as a literal attribute name, so `bucketBy: "/key"` is skipped too. Rollouts that serve a single variation are not affected. |
+| Percentage rollouts on a context kind other than `user` | Datadog buckets subjects by their targeting key, which the tool maps to the user key, so a percentage rollout by another context's key (for example, an organization) would bucket each user separately. Flags with such a rollout in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). The [same workaround](#rollouts-bucketed-by-another-attribute) applies, with that context's key as the targeting key. Rollouts that serve a single variation are not affected. |
+
+#### Rollouts bucketed by another attribute
+
+Datadog buckets every percentage rollout by the subject's targeting key, which the tool maps to the LaunchDarkly user key. Datadog hashes subjects differently from LaunchDarkly, so after any percentage rollout is migrated, a subject may get a different variation. A percentage rollout with `bucketBy` also loses its bucketing unit: in LaunchDarkly, every subject with the same value (for example, every user on one `visitor_id`) gets the same variation, but Datadog buckets each user key separately.
+
+To keep the bucketing unit, create the flag in Datadog yourself and evaluate it with the bucketing attribute as the targeting key:
+
+- **Server-side SDKs:** pass the attribute as `targetingKey` in the evaluation context of that flag's calls.
+- **Browser SDK in rules-based mode (`DatadogCoreProvider`):** set a context for a separate OpenFeature domain, and evaluate the flag through that domain's client. Don't register a provider for the domain; its client uses the default provider with the domain's context.
+
+  ```ts
+  await OpenFeature.setContext('by-visitor', { targetingKey: visitorId, user_key: userKey, ...attrs })
+  OpenFeature.getClient('by-visitor').getBooleanValue('checkout-holdout', false)
+  ```
+
+This has limits:
+
+- Every percentage rollout in the flag must use the same bucketing attribute.
+- Targeting on the subject ID matches the targeting key, so rules and individual targets on the user key must target a separate attribute, such as `user_key`.
+- Evaluations without the attribute return the code default.
+- Providers that precompute assignments, such as the default browser `DatadogProvider`, only serve the context they were computed for, so a second context gets the code default. Use rules-based mode.
 
 ### Flags that fail migration
 
@@ -270,6 +294,7 @@ New flags are checked in every mapped environment. When you re-migrate a flag th
 | Feature | How it's handled |
 |---|---|
 | Dependent flags (prerequisites) | Datadog does not enforce flag prerequisites. Flags that depend on another flag being in a specific state are migrated with a warning, since the prerequisite relationship is not preserved. |
+| Percentage rollouts | Datadog buckets subjects differently from LaunchDarkly, so after a percentage rollout is migrated, some subjects will get a different variation when your application switches to Datadog. This happens once, at the switch; assignments are stable afterward. Flags with a percentage rollout that serves more than one variation in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are migrated with a warning that names each rollout. To keep every subject on its variation, fully roll out the flag in LaunchDarkly and re-migrate it before switching, so Datadog serves the full rollout too. Percentage rollouts that [Datadog can't bucket by the same unit](#flags-that-are-skipped) are skipped instead. |
 | JSON variants that are top-level arrays | Datadog requires JSON variant values to be objects. Array-valued variants are automatically wrapped: `[...]` becomes `{ "value": [...] }`. A warning is recorded in the migration results. |
 | JSON flag schemas | LaunchDarkly exposes no flag schema, so re-migrating a JSON flag clears any schema in Datadog. |
 
@@ -300,8 +325,8 @@ For each selected flag, the tool:
 - Converts individual targets into targeting filters with `ONE_OF` conditions on the `id` attribute for user contexts, or `<kind>.key` for other context kinds
 - Translates each targeting rule's clauses into Datadog targeting rule conditions, mapping operators like `in`, `contains`, `startsWith`, `endsWith`, `matches`, and semver comparisons to their Datadog equivalents; replaces `segmentMatch` clauses with the saved filter IDs created in the segment phase
 - Converts percentage rollouts from LaunchDarkly's 100,000-weight scale to Datadog's 0-100 scale
-- Maps a single-variation fallthrough to the environment's Datadog default variant; retains split or progressive fallthroughs as catch-all targeting filters
+- Maps a fallthrough that serves a single variation to the environment's Datadog default variant; keeps a fallthrough with a percentage rollout or progressive rollout as a catch-all targeting filter
 - Updates existing Datadog flags with the LaunchDarkly display name and replaces their targeting in mapped environments where the source flag is enabled
 - Enables the flag in Datadog environments where it was enabled (`on: true`) in LaunchDarkly
 
-Archived flags are skipped automatically, and so are flags with unsupported operators (`before`, `after`) or split rollouts that don't bucket by the user key in the default rule or an enabled rule of a checked environment, unless a segment failure takes precedence ([details](#flags-that-are-skipped)), with a reason in the migration results. Flags whose migrated targeting uses a segment that couldn't be migrated as a saved filter [fail](#flags-that-fail-migration). Segments that match no one (no rules and no included targets) are not copied: a condition never matches them with `is in` and always matches them with `is not in`, while other segments in the same condition and the rule's other conditions still apply. Big segments can look empty through the LaunchDarkly API, but they are not treated as matching no one; flags whose migrated targeting uses them fail, unless the rule can never match because it also requires `is in` a segment that matches no one.
+Archived flags are skipped automatically, and so are flags with unsupported operators (`before`, `after`) or percentage rollouts that don't bucket by the user key in the default rule or an enabled rule of a checked environment, unless a segment failure takes precedence ([details](#flags-that-are-skipped)), with a reason in the migration results. Flags whose migrated targeting uses a segment that couldn't be migrated as a saved filter [fail](#flags-that-fail-migration). Segments that match no one (no rules and no included targets) are not copied: a condition never matches them with `is in` and always matches them with `is not in`, while other segments in the same condition and the rule's other conditions still apply. Big segments can look empty through the LaunchDarkly API, but they are not treated as matching no one; flags whose migrated targeting uses them fail, unless the rule can never match because it also requires `is in` a segment that matches no one.

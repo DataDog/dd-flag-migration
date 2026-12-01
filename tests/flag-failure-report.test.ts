@@ -15,6 +15,7 @@ import { eppoClient } from '../src/eppo/api.js';
 import { runEppoMigration } from '../src/eppo/migrate.js';
 import type { EppoFlag } from '../src/eppo/types.js';
 import { ldClient } from '../src/launchdarkly/api.js';
+import { percentageRolloutWarning } from '../src/launchdarkly/helpers/migration.js';
 import { runLaunchDarklyMigration } from '../src/launchdarkly/migrate.js';
 import type { LDFlag } from '../src/launchdarkly/types.js';
 
@@ -616,6 +617,73 @@ describe('flag-level migration failures', () => {
 			undefined,
 			'No saved filters were referenced by this migration.',
 		]);
+	});
+
+	it.each([
+		false,
+		true,
+	])('reports LaunchDarkly prerequisite and percentage rollout warnings in the JSON output and Excel report (dryRun=%s)', async (dryRun) => {
+		const flag = ldFlag();
+		const environment = flag.environments?.production;
+		if (!environment) throw new Error('Test flag is missing production');
+		environment.prerequisites = [{ key: 'parent-flag', variation: 0 }];
+		environment.fallthrough = {
+			rollout: {
+				variations: [
+					{ variation: 0, weight: 50000 },
+					{ variation: 1, weight: 50000 },
+				],
+			},
+		};
+		mockLaunchDarklyNewFlag(flag);
+		let exportedWorkbook: ExcelJS.Workbook | undefined;
+		const writeFile = jest
+			.fn<ExcelJS.Xlsx['writeFile']>()
+			.mockResolvedValue(undefined);
+		jest
+			.spyOn(ExcelJS.Workbook.prototype, 'xlsx', 'get')
+			.mockImplementation(function (this: ExcelJS.Workbook) {
+				exportedWorkbook = this;
+				return { writeFile } as unknown as ExcelJS.Xlsx;
+			});
+
+		await runLaunchDarklyMigration(
+			'dd-api-key',
+			'dd-app-key',
+			DD_SITE,
+			dryRun,
+			{
+				nonInteractive: {
+					projectKey: 'proj',
+					envMap: [['production', 'Production']],
+					flagKeys: [flag.key],
+				},
+				doExport: true,
+			},
+		);
+
+		const warnings = [
+			'Flag has prerequisites which are not enforced in Datadog',
+			percentageRolloutWarning(['the default rule in production']),
+		];
+		const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+			typeof parseLastJsonOutput
+		> & { flagWarnings?: Array<{ key: string; warning: string }> };
+		expect(report.summary).toMatchObject({ created: 1, errored: 0 });
+		expect(report.flagWarnings).toEqual(
+			warnings.map((warning) => ({ key: flag.key, warning })),
+		);
+
+		expect(writeFile).toHaveBeenCalledTimes(1);
+		const sheet = exportedWorkbook?.getWorksheet('Migration Results');
+		if (!sheet) throw new Error('Missing migration sheet');
+		const rows: unknown[][] = [];
+		sheet.eachRow((row) => rows.push(row.values as unknown[]));
+		const flagRow = rows.find((row) => row[2] === flag.key);
+		expect(flagRow?.[8]).toBe(dryRun ? 'Would create' : 'Created');
+		expect(flagRow?.[9]).toBe(
+			warnings.map((warning) => `Warning: ${warning}`).join('\n'),
+		);
 	});
 
 	describe.each([

@@ -1,6 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
 import type { MigrationMetadata } from '../src/datadog/types.js';
-import { classifyRow } from '../src/evaluate/result-classifier.js';
+import {
+	classifyRow,
+	PERCENTAGE_ROLLOUT_NOTE,
+} from '../src/evaluate/result-classifier.js';
 
 const META: MigrationMetadata = { project_key: 'proj', flag_key: 'my-flag' };
 
@@ -35,6 +38,27 @@ describe('classifyRow', () => {
 
 		expect(result.color).toBe('diff');
 		expect(result.notes).toBe('');
+	});
+
+	it('notes a difference served by a percentage rollout', () => {
+		const input = {
+			flagKey: 'my-flag',
+			inMigrationFile: true,
+			ddStatus: 'assigned',
+			providerStatus: 'found',
+			ddMigrationMetadata: META,
+			provider: 'launchdarkly',
+			percentageRollout: true,
+		} as const;
+
+		expect(classifyRow({ ...input, match: false })).toEqual({
+			color: 'diff',
+			notes: PERCENTAGE_ROLLOUT_NOTE,
+		});
+		expect(classifyRow({ ...input, match: true })).toEqual({
+			color: 'match',
+			notes: '',
+		});
 	});
 
 	// Case 3a: NOT in migration, provider found, dd assigned, match, WITH migration_metadata → color='notMigrated', notes='Flag not in selected migration file — Created by an earlier migration'

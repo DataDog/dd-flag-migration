@@ -28,19 +28,32 @@ interface LDMigrationSheetRow {
 const JSON_ARRAY_WARN =
 	'Warning: One or more JSON variants had a top-level array and were wrapped as { "value": [...] }';
 
-function buildWarnings(key: string, jsonArrayKeys: Set<string>): string {
-	const warns: string[] = [];
-	if (jsonArrayKeys.has(key)) warns.push(JSON_ARRAY_WARN);
-	return warns.join('\n');
+/** Collect warnings for flags that were migrated, keyed by source flag key. */
+function buildWarningsByKey(migration: LDMigrationFile): Map<string, string[]> {
+	const warnings = new Map<string, string[]>();
+	const add = (key: string, warning: string) =>
+		warnings.set(key, [...(warnings.get(key) ?? []), `Warning: ${warning}`]);
+	for (const key of migration.jsonArrayWrappedKeys ?? [])
+		warnings.set(key, [...(warnings.get(key) ?? []), JSON_ARRAY_WARN]);
+	for (const f of migration.flagWarnings ?? []) add(f.key, f.warning);
+	for (const f of migration.enableApprovalRequests ?? [])
+		add(f.key, `Enable in ${f.env} is awaiting approval`);
+	for (const f of migration.enableFailures ?? [])
+		add(f.key, `Could not enable in ${f.env}: ${f.error}`);
+	for (const f of migration.disableFailures ?? [])
+		add(f.key, `Could not disable in ${f.env}: ${f.error}`);
+	for (const f of migration.disableApprovalRequests ?? [])
+		add(f.key, `Disable in ${f.env} is awaiting approval`);
+	return warnings;
 }
 
-function buildLDMigrationRows(
+export function buildLDMigrationRows(
 	migration: LDMigrationFile,
 ): LDMigrationSheetRow[] {
 	const failedKeys = new Set(migration.failures.map((f) => f.key));
 	const skippedKeys = new Set((migration.skippedFlags ?? []).map((f) => f.key));
 	const syncedKeys = new Set(migration.syncedFlagKeys ?? []);
-	const jsonArrayKeys = new Set(migration.jsonArrayWrappedKeys ?? []);
+	const warningsByKey = buildWarningsByKey(migration);
 	const errorByKey = new Map(migration.failures.map((f) => [f.key, f.error]));
 	const skipReasonByKey = new Map(
 		(migration.skippedFlags ?? []).map((f) => [f.key, f.reason]),
@@ -67,38 +80,11 @@ function buildLDMigrationRows(
 				errorOrWarn: skipReasonByKey.get(flag.key) ?? '',
 				datadogKey,
 			});
-		} else if (syncedKeys.has(flag.key)) {
-			rows.push({
-				flag,
-				status: 'Synced',
-				errorOrWarn: [
-					buildWarnings(flag.key, jsonArrayKeys),
-					...(migration.enableApprovalRequests ?? [])
-						.filter((request) => request.key === flag.key)
-						.map(
-							(request) =>
-								`Warning: Enable in ${request.env} is awaiting approval`,
-						),
-				]
-					.filter(Boolean)
-					.join('\n'),
-				datadogKey,
-			});
 		} else {
 			rows.push({
 				flag,
-				status: 'Created',
-				errorOrWarn: [
-					buildWarnings(flag.key, jsonArrayKeys),
-					...(migration.enableApprovalRequests ?? [])
-						.filter((request) => request.key === flag.key)
-						.map(
-							(request) =>
-								`Warning: Enable in ${request.env} is awaiting approval`,
-						),
-				]
-					.filter(Boolean)
-					.join('\n'),
+				status: syncedKeys.has(flag.key) ? 'Synced' : 'Created',
+				errorOrWarn: (warningsByKey.get(flag.key) ?? []).join('\n'),
 				datadogKey,
 			});
 		}

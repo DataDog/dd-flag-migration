@@ -59,15 +59,17 @@ lockfile_packages=$(grep -E '^"' "$LOCKFILE" | \
 # Extract component names from LICENSE-3rdparty.csv (first column, skip header).
 csv_components=$(tail -n +2 "$LICENSE_FILE" | cut -d',' -f1 | sed 's/"//g' | sort -u)
 
-# Find packages in yarn.lock that are missing from the CSV.
+# Find packages in yarn.lock that are missing from the CSV. Compare the two
+# sorted lists in one pass: piping the list into `grep -q` per package let grep
+# exit before echo finished writing, and with pipefail the resulting SIGPIPE
+# reported packages that are in the CSV as missing.
 missing=()
 while IFS= read -r pkg; do
     [ -z "$pkg" ] && continue
-    # Check if the package is in the CSV.
-    if ! echo "$csv_components" | grep -qxF "$pkg"; then
-        missing+=("$pkg")
-    fi
-done <<< "$lockfile_packages"
+    missing+=("$pkg")
+done < <(LC_ALL=C comm -23 \
+    <(printf '%s\n' "$lockfile_packages" | LC_ALL=C sort -u) \
+    <(printf '%s\n' "$csv_components" | LC_ALL=C sort -u))
 
 if [ ${#missing[@]} -eq 0 ]; then
     echo "All packages in yarn.lock have license entries."

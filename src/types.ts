@@ -15,7 +15,12 @@ export interface TestCase {
 	ldUserAttributes?: SubjectAttributes;
 }
 
-export type DDFlagValue = { variationValue: unknown; variationType: string };
+export type DDFlagValue = {
+	variationValue: unknown;
+	variationType: string;
+	/** The allocation that served the assignment. */
+	allocationKey?: string;
+};
 
 export type DDStatus = 'assigned' | 'not-assigned' | 'not-in-dd';
 
@@ -50,4 +55,6 @@ export interface EvaluationExportRow {
 	inMigrationFile: boolean;
 	providerStatus: 'found' | 'not-found' | 'error' | 'not-evaluated';
 	ddMigrationMetadata?: MigrationMetadata;
+	/** The difference comes from a percentage rollout; see classifyRow. */
+	percentageRollout?: boolean;
 }

@@ -279,11 +279,9 @@ function compareEnvironments(
 				});
 				continue;
 			}
-			// Prerequisites are not enforced in Datadog, but they do not block
-			// targeting comparison. Surface the warning and continue.
-			if (skip.warn) {
-				details.push(skip.warn);
-			}
+			// Prerequisites and percentage rollouts do not block targeting
+			// comparison. Surface their warnings and continue.
+			details.push(...(skip.warnings ?? []));
 
 			const singleMapping = new Map([
 				[sourceEnvironment.key, [datadogEnvironment]],
