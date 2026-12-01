@@ -11,7 +11,6 @@ The tool reads credentials from environment variables. Each section gives the va
 - [Migrate flags](#migrate-flags)
   - [Migration credentials](#migration-credentials)
   - [Filtering by tag](#filtering-by-tag)
-  - [Advanced filtering](#advanced-filtering)
   - [Saved filters](#saved-filters)
   - [What is synced](#what-is-synced)
 - [Non-interactive migrations](#non-interactive-migrations)
@@ -63,22 +62,13 @@ npx @datadog/dd-flag-migration migrate   # choose "Datadog → Datadog"
 
 ### Filtering by tag
 
-The flag list shows the source org tags of each flag. To show only the flags with a tag, type the tag, such as `team:checkout`. To match more than one tag, separate the tags with spaces. Then press **Ctrl+A** to select all visible flags.
-
-### Advanced filtering
-
-In the flag list, you can filter flags by these categories:
-
-| Category | Applies when |
-|---|---|
-| **previously-migrated** | A flag with the same key is in the target org. Its targeting can be different |
-| **not-yet-migrated** | No flag with the same key is in the target org |
+The flag list shows the source org tags of each flag. To show only the flags with a tag, type the tag, such as `team:checkout`. To show the flags that have any of several tags, separate the tags with spaces. Then press **Ctrl+A** to select all visible flags.
 
 ### Saved filters
 
 The tool copies the saved filters that the selected flags use. If the tool copied a saved filter before, it updates that saved filter. The tool never deletes saved filters from the target org.
 
-If a flag's targeting uses a saved filter that the tool cannot copy, the flag fails and the tool does not write it.
+A flag fails if the targeting that the tool writes needs a saved filter that the tool cannot copy. The tool does not write the flag.
 
 If the target org has a saved filter with the same name, which the tool did not copy, you can:
 

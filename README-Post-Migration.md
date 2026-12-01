@@ -76,7 +76,7 @@ The tool syncs only flags that are already in Datadog. Datadog → Datadog migra
 ### Which tags get synced
 
 - **Eppo**: the `tag_names` of the flag.
-- **LaunchDarkly**: the tags of the flag, and the `project:<key>` tag that links the flag to its project. The tool does not sync team tags. Use [`bulk-permissions`](#bulk-permission-management).
+- **LaunchDarkly**: the tags of the flag, and the `project:<key>` tag that links the flag to its project. The tool does not add team tags, and **Full Replace** removes them. To add or remove team tags, use [`bulk-permissions`](#bulk-permission-management). That command also changes team access.
 
 ### Non-interactive mode
 

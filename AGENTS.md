@@ -16,12 +16,13 @@ These rules apply to `README.md` and to the guides, such as `README-LaunchDarkly
 - Be concise. Write only what the reader needs to do the task or to understand the result.
 - Do not explain what the CLI already shows. For example, do not explain hotkeys, filtering, or prompts.
 - Do not explain failure or skip reasons that the migration report already gives.
-- Exception: mention **Ctrl+A** in flag selection steps. Most users want to select all flags, and the happy path should show how.
+- Keep information that the CLI gives only after it writes to Datadog, such as destructive side effects. Scripted runs have no prompts, so readers must learn this from the guide.
+- Exception: mention **Ctrl+A** in flag selection steps. Most users want to select all flags, and the happy path should show how. Also mention **Ctrl+C** where you tell readers how to stop a migration, because the tool saves partial results only then.
 - Exception: keep the "Unsupported features" section of each guide. Readers must know before they migrate which flags the tool skips, fails, or changes. Give each feature a short list item or table row: the feature and what the tool does with it. Do not explain edge cases or precedence rules there.
 - Do not write long paragraphs about edge cases. Mention an edge case in one sentence only if the CLI gives no clear feedback about it.
 - Put provider-specific details in the guide for that provider, not in `README.md`.
 
-Bad example: a paragraph that lists each condition that causes a flag with a Skipped or Failed saved filter to fail. The flag results already give the reason for each flag. Write one sentence at most, for example: "A flag fails if its targeting uses a saved filter that is Skipped or Failed."
+Bad example: a paragraph that lists each condition that causes a flag with a Skipped or Failed saved filter to fail. The flag results already give the reason for each flag. Write one sentence at most, for example: "A flag fails if the targeting that the tool writes needs a saved filter that the tool could not migrate."
 
 ## CLI boolean options
 

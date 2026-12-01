@@ -25,17 +25,13 @@ Each run migrates only the flags that you select. You can migrate a large flag s
 
 ### Select the remaining flags
 
-To select the flags for the next run, filter the flag list by `not-yet-migrated`, then press **Ctrl+A** to select all visible flags. The categories for each migration are in its guide:
-
-- [Eppo → Datadog advanced filtering](README-Eppo.md#advanced-filtering)
-- [LaunchDarkly → Datadog advanced filtering](README-LaunchDarkly.md#advanced-filtering)
-- [Datadog → Datadog advanced filtering](README-Datadog.md#advanced-filtering)
+To select the flags for the next run, filter the flag list by `not-yet-migrated`, then press **Ctrl+A** to select all visible flags.
 
 For Datadog → Datadog migrations, you can also [filter by tag](README-Datadog.md#filtering-by-tag), for example to migrate one team at a time.
 
 ### Stop and resume
 
-If you stop a migration, the tool saves the flags that it completed to `~/.dd-flag-migration/migration-<timestamp>.json`. To continue, run `migrate` again and select the `not-yet-migrated` flags.
+To stop a migration, press **Ctrl+C**. The tool saves the flags that it completed to `~/.dd-flag-migration/migration-<timestamp>.json`. To continue, run `migrate` again and select the `not-yet-migrated` flags.
 
 The flag that was in progress when you stopped can be in Datadog but not fully migrated. It does not show as `not-yet-migrated`. To find it, run [`migration-status`](#check-migration-status).
 
@@ -67,7 +63,7 @@ For Eppo → Datadog and LaunchDarkly → Datadog, the report gives each flag on
 | **In sync** | The flag is migrated and matches the source in all selected mappings |
 | **Needs review** | The tool cannot verify the flag. The report gives the reason |
 
-For Datadog → Datadog statuses, see [Org diff](README-Datadog.md#org-diff).
+For Datadog → Datadog, the command runs an [org diff](README-Datadog.md#org-diff). The workbook gives the status of each flag.
 
 ---
 

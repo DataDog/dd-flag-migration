@@ -11,7 +11,6 @@ The tool reads credentials from environment variables. Each section gives the va
 - [Migrate flags](#migrate-flags)
   - [Migration credentials](#migration-credentials)
   - [Team tags](#team-tags)
-  - [Advanced filtering](#advanced-filtering)
   - [Re-syncing existing flags](#re-syncing-existing-flags)
     - [Switching older flags to Eppo-compatible bucketing](#switching-older-flags-to-eppo-compatible-bucketing)
 - [Non-interactive migrations](#non-interactive-migrations)
@@ -35,7 +34,7 @@ npx @datadog/dd-flag-migration migrate   # choose "Eppo → Datadog"
 
 The tool uses the [general migration workflow](README.md#step-1--migrate-flags): map each Eppo environment to one or more Datadog environments, select flags, then confirm.
 
-The tool uses Eppo-compatible bucketing, so each subject gets the same variation in Datadog as in Eppo.
+New flags use Eppo-compatible bucketing, so subjects keep their percentage rollout assignments. Flags migrated before v1.7.0 use Datadog bucketing. See [Switching older flags to Eppo-compatible bucketing](#switching-older-flags-to-eppo-compatible-bucketing).
 
 ### Migration credentials
 
@@ -70,15 +69,6 @@ Each flag gets a `team:<handle>` tag for each Eppo team that owns it, if the tea
 
 Interactive runs let you map teams that do not match. Non-interactive runs skip them. Team tags do not give edit permissions in Datadog.
 
-### Advanced filtering
-
-In the flag list, you can filter flags by these categories:
-
-| Category | Applies when |
-|---|---|
-| **previously-migrated** | The flag is in Datadog. Its targeting can be different |
-| **not-yet-migrated** | The flag is not in Datadog |
-
 ### Re-syncing existing flags
 
 If you select an Eppo flag that is already in Datadog, the tool syncs it from Eppo. See [Re-syncing existing flags](README.md#re-syncing-existing-flags).
@@ -92,7 +82,8 @@ Flags migrated before v1.7.0 use Datadog bucketing, so some subjects get a diffe
 When the tool replaces a flag, it:
 
 - Archives the old flag. This stops its running experiments.
-- Creates a new flag with the same key and a new flag ID. Some subjects get a different variation than with the old flag.
+- Clears the targeting filters of the old flag. If you restore the old flag, its targeting filters do not come back.
+- Creates a new flag with the same key and a new flag ID. Some subjects get a different variation than with the old flag. The new flag keeps the distribution channel of the old flag, and its tags follow the tag mode.
 - Enables the new flag in the mapped environments. Until then, the flag serves no value.
 
 The tool does not replace a flag that:
@@ -203,7 +194,7 @@ A flag fails if Datadog cannot assign its subjects in the same way as Eppo. The 
 
 | Case | How to fix it |
 |---|---|
-| A targeting filter uses an audience that the tool cannot copy to a saved filter | Fix the audience. The **Saved Filters** tab of the migration report gives the reason. |
+| The targeting that the tool writes needs an audience that the tool cannot copy to a saved filter | Fix the audience. The **Saved Filters** tab of the migration report gives the reason. |
 | A targeting filter excludes an audience (`is not in`) | Migrate the flag manually. Datadog saved filters cannot be negated. |
 | All active variations of a percentage rollout have zero weight | Give one variation a weight in Eppo. |
 | Eppo returns no variation weight IDs for a percentage rollout | Use an Eppo API version that returns them. They set the bucketing order. |

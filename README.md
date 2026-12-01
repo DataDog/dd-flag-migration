@@ -78,7 +78,7 @@ The `.xlsx` file has a tab for flag results and a **Saved Filters** tab. The Sav
 - **Skipped**: the tool did not write the saved filter. The Details column gives the reason.
 - **Failed**: the tool could not write the saved filter. The Details column gives the error.
 
-If a flag's targeting uses a Skipped or Failed saved filter, the flag fails and the tool does not write it. The migration record stores the saved filter results in `savedFilters`.
+A flag fails if the targeting that the tool writes needs a saved filter that the tool could not migrate. The tool does not write the flag. The migration record stores the saved filter results in `savedFilters`.
 
 ### Large migrations
 

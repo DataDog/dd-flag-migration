@@ -73,18 +73,7 @@ npx @datadog/dd-flag-migration migrate
 
 ### Advanced filtering
 
-In the flag list, you can filter flags by these categories:
-
-| Category | Applies when |
-|---|---|
-| **new** | LaunchDarkly reports the flag as new in at least one environment |
-| **active** | LaunchDarkly reports the flag as active in at least one environment |
-| **inactive** | LaunchDarkly reports the flag as inactive in all environments |
-| **launched** | LaunchDarkly reports the flag as launched in at least one environment |
-| **previously-migrated** | The flag is in Datadog. Its targeting can be different |
-| **not-yet-migrated** | The flag is not in Datadog |
-
-The lifecycle categories use the [LaunchDarkly flag status](https://launchdarkly.com/docs/api/feature-flags/get-feature-flag-status-across-environments) in all non-archived environments of the project, not only the selected environments.
+The **new**, **active**, **inactive**, and **launched** filters use the [LaunchDarkly flag status](https://launchdarkly.com/docs/api/feature-flags/get-feature-flag-status-across-environments) in all non-archived environments of the project, not only the selected environments.
 
 ### Re-syncing existing flags
 
@@ -181,7 +170,7 @@ The report compares the current configuration. It does not tell you which platfo
 
 See [Step 2 — Evaluate the migration](README.md#step-2--evaluate-the-migration). For LaunchDarkly, you can only evaluate **A migration**, not **A flag**.
 
-Percentage rollouts can serve a different variation in Datadog. The tool marks these differences as expected. It uses the rollout from the last migration, so re-migrate after you change a rollout in LaunchDarkly.
+Percentage rollouts can serve a different variation in Datadog. The tool marks a difference as expected only if both platforms serve a variation from the same rollout in the selected migration record. If you change a rollout in LaunchDarkly, re-migrate the flag before you evaluate it.
 
 ### Evaluation credentials
 
@@ -216,10 +205,10 @@ The tool checks the default rule and the enabled rules of each mapped environmen
 | Archived flags | The tool does not migrate archived flags. |
 | Date targeting (`before`, `after`) | Datadog has no date operators. |
 | Progressive rollouts that are in progress | The tool also skips the flag if it cannot read the release status. |
-| Percentage rollouts with `bucketBy` | Datadog buckets by the targeting key only. See [Rollouts bucketed by another attribute](#rollouts-bucketed-by-another-attribute). |
+| Percentage rollouts bucketed by an attribute other than the user key (`bucketBy`) | Datadog buckets by the targeting key only. See [Rollouts bucketed by another attribute](#rollouts-bucketed-by-another-attribute). |
 | Percentage rollouts on a context kind other than `user` | Datadog buckets by the user key, not by the key of another context, such as an organization. The [same workaround](#rollouts-bucketed-by-another-attribute) applies. |
 
-Rollouts that serve only one variation are not skipped.
+Rollouts that serve only one variation do not cause these rollout skips.
 
 #### Rollouts bucketed by another attribute
 
@@ -244,7 +233,7 @@ Limits:
 
 ### Flags that fail migration
 
-A flag fails if its targeting uses a segment that the tool cannot copy to a saved filter. The tool does not write the flag, because without the segment the rule targets different subjects. The **Saved Filters** tab of the migration report gives the reason.
+A flag fails if the targeting that the tool writes needs a segment that the tool cannot copy to a saved filter. The tool does not write the flag, because without the segment the rule targets different subjects. The **Saved Filters** tab of the migration report gives the reason.
 
 | Case | How to fix it |
 |---|---|
