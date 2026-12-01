@@ -56,7 +56,7 @@ The tool asks you to:
 
 1. **Select your migration**: Eppo → Datadog, LaunchDarkly → Datadog, or Datadog → Datadog.
 2. **Map environments**: link each source environment, such as `production`, to one or more Datadog environments.
-3. **Select flags**: choose the flags to migrate.
+3. **Select flags**: choose the flags to migrate. Press **Ctrl+A** to select all visible flags.
 4. **Confirm**: the tool creates new flags, syncs existing flags, and enables them in the mapped environments.
 
 Each migration guide gives the steps for its source:

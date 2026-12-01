@@ -16,6 +16,8 @@ These rules apply to `README.md` and to the guides, such as `README-LaunchDarkly
 - Be concise. Write only what the reader needs to do the task or to understand the result.
 - Do not explain what the CLI already shows. For example, do not explain hotkeys, filtering, or prompts.
 - Do not explain failure or skip reasons that the migration report already gives.
+- Exception: mention **Ctrl+A** in flag selection steps. Most users want to select all flags, and the happy path should show how.
+- Exception: keep the "Unsupported features" section of each guide. Readers must know before they migrate which flags the tool skips, fails, or changes. Give each feature a short list item or table row: the feature and what the tool does with it. Do not explain edge cases or precedence rules there.
 - Do not write long paragraphs about edge cases. Mention an edge case in one sentence only if the CLI gives no clear feedback about it.
 - Put provider-specific details in the guide for that provider, not in `README.md`.
 
