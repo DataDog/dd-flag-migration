@@ -18,7 +18,7 @@ export type FlagWithTestCases = {
 export interface TestCaseSource {
 	collect(
 		migration: MigrationFile,
-		sourceEnvName: string,
+		sourceEnvKey: string,
 	): Promise<FlagWithTestCases[]>;
 }
 
@@ -27,7 +27,7 @@ export interface TestCaseSource {
 export class SyntheticSource implements TestCaseSource {
 	async collect(
 		migration: MigrationFile,
-		sourceEnvName: string,
+		sourceEnvKey: string,
 	): Promise<FlagWithTestCases[]> {
 		if (migration.provider === 'launchdarkly') {
 			const ldFlags = migration.flags as unknown as LDFlag[];
@@ -35,7 +35,7 @@ export class SyntheticSource implements TestCaseSource {
 				flagKey: flag.key,
 				flagName: flag.name,
 				team: flag._maintainerTeam?.name ?? flag._maintainer?.email ?? '',
-				testCases: generateLDTestCases(flag, sourceEnvName),
+				testCases: generateLDTestCases(flag, sourceEnvKey),
 			}));
 		}
 		return migration.flags.map((flag) => ({
@@ -57,7 +57,7 @@ export class CsvSource implements TestCaseSource {
 
 	async collect(
 		migration: MigrationFile,
-		_sourceEnvName: string,
+		_sourceEnvKey: string,
 	): Promise<FlagWithTestCases[]> {
 		let header: string[];
 		let rows: string[][];
