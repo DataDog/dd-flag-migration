@@ -1278,6 +1278,7 @@ async function executeMigration(
 	const skippedFlags: Array<{ key: string; reason: string }> = [];
 	const syncedFlagKeys: string[] = [];
 	const jsonArrayWrappedKeys: string[] = [];
+	const flagWarnings: Array<{ key: string; warning: string }> = [];
 	const dryRunRequests: Array<{ method: string; path: string; body: unknown }> =
 		[];
 	const sourceFlagKeysForReport = detailedFlags.map((flag) => flag.key);
@@ -1419,6 +1420,7 @@ async function executeMigration(
 				syncedFlagKeys: syncedFlagKeys.length > 0 ? syncedFlagKeys : undefined,
 				jsonArrayWrappedKeys:
 					jsonArrayWrappedKeys.length > 0 ? jsonArrayWrappedKeys : undefined,
+				flagWarnings: flagWarnings.length > 0 ? flagWarnings : undefined,
 				flagKeyMapping: flagKeyMappingsForReport(),
 				segmentMigration: segmentMigrationStats,
 				savedFilters: savedFilterResults,
@@ -1567,10 +1569,6 @@ async function executeMigration(
 					continue;
 				}
 
-				if (skipResult.warn) {
-					console.log(chalk.yellow(`  ⚠ ${flag.key}: ${skipResult.warn}`));
-				}
-
 				if (flag.archived) {
 					doSkip(
 						flag.key,
@@ -1591,6 +1589,10 @@ async function executeMigration(
 						'No variants',
 					);
 					continue;
+				}
+				if (skipResult.warn) {
+					console.log(chalk.yellow(`  ⚠ ${flag.key}: ${skipResult.warn}`));
+					flagWarnings.push({ key: flag.key, warning: skipResult.warn });
 				}
 				if (hasJsonArrayVariants(flag)) {
 					jsonArrayWrappedKeys.push(flag.key);
@@ -2456,6 +2458,7 @@ async function executeMigration(
 		syncedFlagKeys: syncedFlagKeys.length > 0 ? syncedFlagKeys : undefined,
 		jsonArrayWrappedKeys:
 			jsonArrayWrappedKeys.length > 0 ? jsonArrayWrappedKeys : undefined,
+		flagWarnings: flagWarnings.length > 0 ? flagWarnings : undefined,
 		flagKeyMapping: flagKeyMappingsForReport(),
 		segmentMigration: segmentMigrationStats,
 		savedFilters: savedFilterResults,
@@ -2474,6 +2477,7 @@ async function executeMigration(
 			enableFailures: [],
 			disableFailures: [],
 			skippedFlags: skippedFlags.length > 0 ? skippedFlags : undefined,
+			flagWarnings: flagWarnings.length > 0 ? flagWarnings : undefined,
 			flags: detailedFlags.map((f) => ({
 				key: f.key,
 				name: f.name,

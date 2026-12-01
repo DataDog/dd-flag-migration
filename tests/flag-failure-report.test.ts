@@ -618,6 +618,58 @@ describe('flag-level migration failures', () => {
 		]);
 	});
 
+	it.each([
+		false,
+		true,
+	])('reports LaunchDarkly prerequisite warnings in the JSON output and Excel report (dryRun=%s)', async (dryRun) => {
+		const flag = ldFlag();
+		const environment = flag.environments?.production;
+		if (!environment) throw new Error('Test flag is missing production');
+		environment.prerequisites = [{ key: 'parent-flag', variation: 0 }];
+		mockLaunchDarklyNewFlag(flag);
+		let exportedWorkbook: ExcelJS.Workbook | undefined;
+		const writeFile = jest
+			.fn<ExcelJS.Xlsx['writeFile']>()
+			.mockResolvedValue(undefined);
+		jest
+			.spyOn(ExcelJS.Workbook.prototype, 'xlsx', 'get')
+			.mockImplementation(function (this: ExcelJS.Workbook) {
+				exportedWorkbook = this;
+				return { writeFile } as unknown as ExcelJS.Xlsx;
+			});
+
+		await runLaunchDarklyMigration(
+			'dd-api-key',
+			'dd-app-key',
+			DD_SITE,
+			dryRun,
+			{
+				nonInteractive: {
+					projectKey: 'proj',
+					envMap: [['production', 'Production']],
+					flagKeys: [flag.key],
+				},
+				doExport: true,
+			},
+		);
+
+		const warning = 'Flag has prerequisites which are not enforced in Datadog';
+		const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
+			typeof parseLastJsonOutput
+		> & { flagWarnings?: Array<{ key: string; warning: string }> };
+		expect(report.summary).toMatchObject({ created: 1, errored: 0 });
+		expect(report.flagWarnings).toEqual([{ key: flag.key, warning }]);
+
+		expect(writeFile).toHaveBeenCalledTimes(1);
+		const sheet = exportedWorkbook?.getWorksheet('Migration Results');
+		if (!sheet) throw new Error('Missing migration sheet');
+		const rows: unknown[][] = [];
+		sheet.eachRow((row) => rows.push(row.values as unknown[]));
+		const flagRow = rows.find((row) => row[2] === flag.key);
+		expect(flagRow?.[8]).toBe(dryRun ? 'Would create' : 'Created');
+		expect(flagRow?.[9]).toBe(`Warning: ${warning}`);
+	});
+
 	describe.each([
 		'launchdarkly',
 		'eppo',
