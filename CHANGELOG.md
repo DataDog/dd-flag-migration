@@ -2,6 +2,42 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.0] — 2026-12-01
+
+### CLI
+
+- Fix: save migration records under Windows-safe filenames so migrate commands no longer crash on Windows; `evaluate` still finds and orders records saved by older versions (#194)
+
+### Migration — All providers
+
+- Feat: add a Saved Filters tab to migration `.xlsx` reports, and record each saved filter's outcome (created, reused, skipped, or failed) as `savedFilters` in migration records and dry-run output (#196)
+- Fix: fail flags whose migrated targeting depends on a saved filter that could not be migrated, instead of silently dropping that targeting; nothing is written for the flag and non-interactive runs exit 1 (#196)
+  - A reused saved filter whose update fails is no longer referenced with stale targeting
+  - A saved filter failure takes precedence over an unsupported-targeting skip; structural skips (such as archived flags or flags without variants) are unchanged
+
+### Migration — LaunchDarkly
+
+- Feat: warn when a migrated flag has a percentage rollout, since Datadog buckets subjects differently and some subjects are reassigned when the application switches SDKs (#197)
+- Feat: note `evaluate` differences that come from percentage rollout bucketing rather than targeting in the results table, `.xlsx` export, and summary (#197)
+- Fix: include prerequisite and environment warnings in the migration report, and report every warning for a flag instead of only the first (#197)
+- Fix: fail flags that use big segments (synced segments or lists over 15,000 entries) instead of treating those segments as matching no one (#196)
+- Fix: skip flags whose percentage rollouts bucket by an attribute other than the context key (#196)
+- Fix: a segment read failure in one environment fails only the targeting in that environment; disabled rules no longer trigger skip checks (#196)
+
+### Migration — Eppo
+
+- Fix: replacing a flag migrated before Eppo-compatible bucketing keeps the old flag's distribution channel and applies the selected tag mode to its Datadog tags; interactive migrations now ask for the tag mode even when every matched flag is replaced (#193)
+- Fix: fail flags whose targeting filters reference an audience without a saved filter or exclude an audience (is not in), instead of dropping or inverting the reference (#196)
+
+### Migration — Datadog
+
+- Fix: fail flags blocked by a saved filter, with a reason naming the saved filter, instead of skipping them (#196)
+
+### Documentation
+
+- Document the LaunchDarkly `bucketBy` limitation and its workaround (#197)
+- Document Saved Filters report statuses and when saved filters cause a flag to fail or be skipped (#196)
+
 ## [1.7.1] — 2026-11-24
 
 ### Migration — Eppo
