@@ -67,7 +67,9 @@ npx @datadog/dd-flag-migration migrate
 
 Each flag gets a `team:<handle>` tag for each Eppo team that owns it, if the team matches a Datadog team. An Eppo team matches if its name, or its name as a slug (`Team A` → `team-a`), is a Datadog team handle, or if its name is a Datadog team name. Matching ignores case.
 
-Interactive runs let you map teams that do not match. Non-interactive runs skip them. Team tags do not give edit permissions in Datadog.
+Interactive runs let you map teams that do not match. Non-interactive runs skip them.
+
+Team tags show which team owns a flag, so you can find and filter flags by team. They do not give the team permission to edit the flag. To give permissions, use [`bulk-permissions`](README-Post-Migration.md#bulk-permission-management).
 
 ### Re-syncing existing flags
 

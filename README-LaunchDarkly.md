@@ -42,6 +42,8 @@ A LaunchDarkly migration adds these steps to the [general migration workflow](RE
 
 The tool copies the segments that the flags use to Datadog saved filters. Then it translates targeting rules, individual targets, percentage rollouts, and fallthrough variations to Datadog targeting filters. Some features cause the tool to skip, fail, or change a flag. See [Unsupported features](#unsupported-features).
 
+If the editor teams of the LaunchDarkly project match Datadog teams, the tool gives those teams and the application key owner edit access to each migrated flag. Other users can only view the flag.
+
 ### Migration credentials
 
 | Variable | Where to find it |

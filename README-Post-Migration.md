@@ -34,7 +34,7 @@ You select flags and teams, and then:
 - **Add teams**: gives each team the `editor` (default) or `contributor` relation. You cannot give a team `viewer`, because all users in the organization have it.
 - **Remove teams**: removes the teams from all relations. Other principals do not change.
 
-You can also sync `team:<handle>` tags. The tool adds the tag when it adds a team, and removes the tag when it removes a team. Team tags do not give access. Only the permissions give access.
+You can also sync `team:<handle>` tags. The tool adds the tag when it adds a team, and removes the tag when it removes a team. Team tags show which team owns the flag, so you can find and filter flags by team. They do not give access. Only the permissions give access.
 
 To select the flags of one LaunchDarkly project, type its tag, such as `project:my-ld-project`, and press **Ctrl+A**. If a team already has the permission, the tool changes nothing, so you can safely run the command again.
 
