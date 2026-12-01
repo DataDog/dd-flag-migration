@@ -2683,7 +2683,7 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 				'Percentage rollout in the default rule in production, Rule "Beta" in production: ' +
 					'Datadog buckets subjects differently from LaunchDarkly, so some subjects will ' +
 					'get a different variation when you switch to Datadog. To keep every subject on ' +
-					'its variation, fully roll out the flag in LaunchDarkly before switching',
+					'its variation, fully roll out the flag in LaunchDarkly and re-migrate it before switching',
 			],
 		});
 		expect(shouldSkipFlag(flag, ['staging'])).toEqual({ skip: false });

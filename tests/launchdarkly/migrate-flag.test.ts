@@ -870,7 +870,7 @@ describe('migrate a flag with rollout percentages in fallthrough', () => {
 		expect(result.skipped).toBe(false);
 		expect(result.warnings).toEqual([
 			expect.stringMatching(
-				/^Percentage rollout in the default rule in production: .*fully roll out the flag in LaunchDarkly before switching$/,
+				/^Percentage rollout in the default rule in production: .*fully roll out the flag in LaunchDarkly and re-migrate it before switching$/,
 			),
 		]);
 	});

@@ -131,6 +131,10 @@ describe('structured static views', () => {
 		expect(summary).toContain(
 			'1 difference(s) in 1 flag(s) came from percentage rollouts.',
 		);
-		expect(summary).toContain('Fully roll out these flags in LaunchDarkly');
+		expect(summary).toContain('fully roll out these flags in');
+		expect(summary).toContain(
+			'LaunchDarkly and re-migrate them before switching',
+		);
+		expect(summary).toContain('each rollout as last migrated');
 	});
 });

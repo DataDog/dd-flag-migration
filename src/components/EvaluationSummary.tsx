@@ -64,8 +64,9 @@ function buildEvaluationSummaryLines(rows: TableRow[]): LineItem[] {
 			text: chalk.yellow(
 				`  ${rolloutDiffs} difference(s) in ${flagsWithRolloutDiff} flag(s) came from percentage rollouts.\n` +
 					'  Datadog buckets subjects differently from LaunchDarkly, so some subjects get a different\n' +
-					'  variation. Fully roll out these flags in LaunchDarkly before switching to keep every\n' +
-					'  subject on its variation.',
+					'  variation. To keep every subject on its variation, fully roll out these flags in\n' +
+					'  LaunchDarkly and re-migrate them before switching. Differences are checked against\n' +
+					'  each rollout as last migrated, so re-migrate after changing a rollout and evaluate again.',
 			),
 		});
 		lines.push({ id: 'blank-after-rollout', text: ' ' });

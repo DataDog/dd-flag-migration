@@ -22,7 +22,7 @@ export interface ClassifiedRow {
 /** Only LaunchDarkly evaluations mark percentage rollout differences. */
 export const PERCENTAGE_ROLLOUT_NOTE =
 	'Percentage rollout: Datadog buckets subjects differently from LaunchDarkly, ' +
-	'so a different variation is expected';
+	'so a different variation is expected while the rollout matches the one last migrated';
 
 /**
  * Classifies an evaluation result row into a color and notes message.
