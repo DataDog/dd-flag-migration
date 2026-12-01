@@ -6,6 +6,8 @@ Guidance for future changes to dd-flag-migration.
 
 Use the term "targeting filters" or "targeting" instead of "allocations" in customer-facing text.
 
+Don't use "split" as a noun in customer-facing text (READMEs, CLI output, reports, and failure or skip reasons); customers don't know the term. Say "percentage rollout", or describe the behavior, such as "variation weights" or "a targeting filter that serves more than one variation". The verb is fine ("splits traffic by `visitor_id`"). Code identifiers, comments, and API fields such as `splits` may keep the name.
+
 ## CLI boolean options
 
 All CLI boolean options must preserve three states at the parsing layer (`boolean | undefined`):
