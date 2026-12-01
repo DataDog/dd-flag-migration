@@ -76,7 +76,7 @@ function migrateFlag(
 ): {
 	skipped: boolean;
 	skipReason?: string;
-	warn?: string;
+	warnings?: string[];
 	request?: DatadogCreateFlagRequest;
 	envsToEnable: DatadogEnvironment[];
 	envsToDisable: DatadogEnvironment[];
@@ -117,7 +117,7 @@ function migrateFlag(
 
 	return {
 		skipped: false,
-		warn: skipResult.warn,
+		warnings: skipResult.warnings,
 		request,
 		envsToEnable,
 		envsToDisable,
@@ -819,7 +819,9 @@ describe('migrate a flag with prerequisites (warn but do not skip)', () => {
 	});
 
 	it('emits a warning about prerequisites', () => {
-		expect(result.warn).toContain('prerequisites');
+		expect(result.warnings).toEqual([
+			'Flag has prerequisites which are not enforced in Datadog',
+		]);
 	});
 });
 
@@ -861,6 +863,15 @@ describe('migrate a flag with rollout percentages in fallthrough', () => {
 		expect(ft?.variant_weights).toEqual([
 			{ variant_key: 'true', value: 30 },
 			{ variant_key: 'false', value: 70 },
+		]);
+	});
+
+	it('is migrated with a percentage rollout warning', () => {
+		expect(result.skipped).toBe(false);
+		expect(result.warnings).toEqual([
+			expect.stringMatching(
+				/^Percentage rollout in the default rule in production: .*fully roll out the flag in LaunchDarkly before switching$/,
+			),
 		]);
 	});
 });

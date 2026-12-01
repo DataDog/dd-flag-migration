@@ -1590,9 +1590,9 @@ async function executeMigration(
 					);
 					continue;
 				}
-				if (skipResult.warn) {
-					console.log(chalk.yellow(`  ⚠ ${flag.key}: ${skipResult.warn}`));
-					flagWarnings.push({ key: flag.key, warning: skipResult.warn });
+				for (const warning of skipResult.warnings ?? []) {
+					console.log(chalk.yellow(`  ⚠ ${flag.key}: ${warning}`));
+					flagWarnings.push({ key: flag.key, warning });
 				}
 				if (hasJsonArrayVariants(flag)) {
 					jsonArrayWrappedKeys.push(flag.key);

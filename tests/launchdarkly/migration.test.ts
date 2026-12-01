@@ -21,6 +21,7 @@ import {
 	getEnvsToEnable,
 	mapFlagType,
 	mapOperator,
+	percentageRolloutWarning,
 	resolveDefaultVariantKey,
 	resolveEditorTeams,
 	resolveSegmentMatch,
@@ -369,7 +370,9 @@ describe('shouldSkipFlag', () => {
 		});
 		const result = shouldSkipFlag(flag, ['production']);
 		expect(result.skip).toBe(false);
-		expect(result.warn).toContain('prerequisites');
+		expect(result.warnings).toEqual([
+			'Flag has prerequisites which are not enforced in Datadog',
+		]);
 	});
 
 	it('only checks selected environments', () => {
@@ -2633,7 +2636,7 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 		{ bucketBy: 'key', contextKind: 'user' },
 		{ bucketBy: '/key', contextKind: 'user' },
 		{ bucketBy: undefined, contextKind: 'user' },
-	])('migrates splits bucketed by the user key (%o)', ({
+	])('migrates splits bucketed by the user key with a warning (%o)', ({
 		bucketBy,
 		contextKind,
 	}) => {
@@ -2651,7 +2654,39 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 				}),
 			],
 		});
-		expect(shouldSkipFlag(flag, ['production'])).toEqual({ skip: false });
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: false,
+			warnings: [percentageRolloutWarning(['Rule 1 in production'])],
+		});
+	});
+
+	it('warns about every percentage rollout in the checked environments', () => {
+		const userKeyRollout = {
+			variations: [
+				{ variation: 0, weight: 10000 },
+				{ variation: 1, weight: 90000 },
+			],
+		};
+		const flag = productionFlag({
+			fallthrough: { rollout: userKeyRollout },
+			rules: [
+				{ ...splitRule(), rollout: undefined, variation: 0 },
+				splitRule({ description: 'Beta', rollout: userKeyRollout }),
+				splitRule({ rollout: userKeyRollout, disabled: true }),
+			],
+			prerequisites: [{ key: 'parent', variation: 0 }],
+		});
+		expect(shouldSkipFlag(flag, ['production'])).toEqual({
+			skip: false,
+			warnings: [
+				'Flag has prerequisites which are not enforced in Datadog',
+				'Percentage rollout in the default rule in production, Rule "Beta" in production: ' +
+					'Datadog buckets subjects differently from LaunchDarkly, so some subjects will ' +
+					'get a different variation when you switch to Datadog. To keep every subject on ' +
+					'its variation, fully roll out the flag in LaunchDarkly before switching',
+			],
+		});
+		expect(shouldSkipFlag(flag, ['staging'])).toEqual({ skip: false });
 	});
 
 	it('blocks a legacy split bucketed by a literal "/key" attribute', () => {
@@ -2767,7 +2802,7 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 			shouldSkipFlag(flagWithRule(true), ['production', 'staging']),
 		).toEqual({
 			skip: false,
-			warn: 'Flag has prerequisites which are not enforced in Datadog',
+			warnings: ['Flag has prerequisites which are not enforced in Datadog'],
 		});
 		expect(
 			shouldSkipFlag(flagWithRule(false), ['production', 'staging']).skip,
@@ -2834,7 +2869,7 @@ describe('shouldSkipFlag — rollout bucketBy', () => {
 		expect(shouldSkipFlag(flag, ['production'])).toEqual({
 			skip: false,
 			hasProgressiveRollout: true,
-			warn: 'Flag has prerequisites which are not enforced in Datadog',
+			warnings: ['Flag has prerequisites which are not enforced in Datadog'],
 		});
 	});
 });

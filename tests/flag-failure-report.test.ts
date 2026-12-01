@@ -15,6 +15,7 @@ import { eppoClient } from '../src/eppo/api.js';
 import { runEppoMigration } from '../src/eppo/migrate.js';
 import type { EppoFlag } from '../src/eppo/types.js';
 import { ldClient } from '../src/launchdarkly/api.js';
+import { percentageRolloutWarning } from '../src/launchdarkly/helpers/migration.js';
 import { runLaunchDarklyMigration } from '../src/launchdarkly/migrate.js';
 import type { LDFlag } from '../src/launchdarkly/types.js';
 
@@ -621,11 +622,19 @@ describe('flag-level migration failures', () => {
 	it.each([
 		false,
 		true,
-	])('reports LaunchDarkly prerequisite warnings in the JSON output and Excel report (dryRun=%s)', async (dryRun) => {
+	])('reports LaunchDarkly prerequisite and percentage rollout warnings in the JSON output and Excel report (dryRun=%s)', async (dryRun) => {
 		const flag = ldFlag();
 		const environment = flag.environments?.production;
 		if (!environment) throw new Error('Test flag is missing production');
 		environment.prerequisites = [{ key: 'parent-flag', variation: 0 }];
+		environment.fallthrough = {
+			rollout: {
+				variations: [
+					{ variation: 0, weight: 50000 },
+					{ variation: 1, weight: 50000 },
+				],
+			},
+		};
 		mockLaunchDarklyNewFlag(flag);
 		let exportedWorkbook: ExcelJS.Workbook | undefined;
 		const writeFile = jest
@@ -653,12 +662,17 @@ describe('flag-level migration failures', () => {
 			},
 		);
 
-		const warning = 'Flag has prerequisites which are not enforced in Datadog';
+		const warnings = [
+			'Flag has prerequisites which are not enforced in Datadog',
+			percentageRolloutWarning(['the default rule in production']),
+		];
 		const report = parseLastJsonOutput(stdoutWrites) as ReturnType<
 			typeof parseLastJsonOutput
 		> & { flagWarnings?: Array<{ key: string; warning: string }> };
 		expect(report.summary).toMatchObject({ created: 1, errored: 0 });
-		expect(report.flagWarnings).toEqual([{ key: flag.key, warning }]);
+		expect(report.flagWarnings).toEqual(
+			warnings.map((warning) => ({ key: flag.key, warning })),
+		);
 
 		expect(writeFile).toHaveBeenCalledTimes(1);
 		const sheet = exportedWorkbook?.getWorksheet('Migration Results');
@@ -667,7 +681,9 @@ describe('flag-level migration failures', () => {
 		sheet.eachRow((row) => rows.push(row.values as unknown[]));
 		const flagRow = rows.find((row) => row[2] === flag.key);
 		expect(flagRow?.[8]).toBe(dryRun ? 'Would create' : 'Created');
-		expect(flagRow?.[9]).toBe(`Warning: ${warning}`);
+		expect(flagRow?.[9]).toBe(
+			warnings.map((warning) => `Warning: ${warning}`).join('\n'),
+		);
 	});
 
 	describe.each([
