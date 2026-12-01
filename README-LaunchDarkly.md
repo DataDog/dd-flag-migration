@@ -248,7 +248,28 @@ Some LaunchDarkly features have no direct equivalent in Datadog. The tool handle
 | Date targeting (`before` / `after` operators) | Date-based targeting conditions have no equivalent in Datadog targeting filters. Flags with these operators in an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). |
 | Archived flags | Archived flags are excluded from the migration entirely. |
 | Progressive rollouts that are still running | When the default rule or an enabled rule in a [checked environment](#flags-that-fail-migration) uses a progressive rollout, the tool checks the flag's LaunchDarkly release. Flags whose release is in progress, or whose release status can't be checked, are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). |
-| Percentage rollouts bucketed by an attribute other than the user key (`bucketBy`), or by a context kind other than `user` | Datadog buckets subjects by their targeting key, so subjects would get different variations. Flags with such a split in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). A rollout without a context kind treats `bucketBy` as a literal attribute name, so `bucketBy: "/key"` is skipped too. Rollouts that serve a single variation are not affected. |
+| Percentage rollouts bucketed by an attribute other than the user key (`bucketBy`), or by a context kind other than `user` | Datadog has no setting for the attribute a split is bucketed by, so subjects that share that attribute's value would no longer share a variation (see [Rollouts bucketed by another attribute](#rollouts-bucketed-by-another-attribute)). Flags with such a split in the default rule or an enabled rule of a [checked environment](#flags-that-fail-migration) are skipped, unless a [segment failure takes precedence](#flags-that-fail-migration). A rollout without a context kind treats `bucketBy` as a literal attribute name, so `bucketBy: "/key"` is skipped too. Rollouts that serve a single variation are not affected. |
+
+#### Rollouts bucketed by another attribute
+
+Datadog buckets every split by the subject's targeting key, which the tool maps to the LaunchDarkly user key. Datadog hashes subjects differently from LaunchDarkly, so after any split is migrated, a subject may get a different variation. A split with `bucketBy` also loses its bucketing unit: in LaunchDarkly, every subject with the same value (for example, every user on one `visitor_id`) gets the same variation, but Datadog buckets each user key separately.
+
+To keep the bucketing unit, create the flag in Datadog yourself and evaluate it with the bucketing attribute as the targeting key:
+
+- **Server-side SDKs:** pass the attribute as `targetingKey` in the evaluation context of that flag's calls.
+- **Browser SDK in rules-based mode (`DatadogCoreProvider`):** set a context for a separate OpenFeature domain, and evaluate the flag through that domain's client. Don't register a provider for the domain; its client uses the default provider with the domain's context.
+
+  ```ts
+  await OpenFeature.setContext('by-visitor', { targetingKey: visitorId, user_key: userKey, ...attrs })
+  OpenFeature.getClient('by-visitor').getBooleanValue('checkout-holdout', false)
+  ```
+
+This has limits:
+
+- Every split in the flag must use the same bucketing attribute.
+- Targeting on the subject ID matches the targeting key, so rules and individual targets on the user key must target a separate attribute, such as `user_key`.
+- Evaluations without the attribute return the code default.
+- Providers that precompute assignments, such as the default browser `DatadogProvider`, only serve the context they were computed for, so a second context gets the code default. Use rules-based mode.
 
 ### Flags that fail migration
 
