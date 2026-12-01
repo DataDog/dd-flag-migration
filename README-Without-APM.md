@@ -2,7 +2,7 @@
 
 After your flags are migrated, your services evaluate them with a Datadog SDK and the Datadog Agent. By default, this setup also sends [APM](https://docs.datadoghq.com/tracing/) traces and [Infrastructure Monitoring](https://docs.datadoghq.com/infrastructure/) data. If you only want to evaluate feature flags, you can turn both off. For installation and the migration workflow, see the [main README](README.md).
 
-With APM turned on, you can compare error rates and latency for each flag variant during a canary rollout, and spot problems before you release to everyone. Consider that trade-off before turning it off.
+With APM, you can compare error rates and latency for each flag variant during a canary rollout, and find problems before you release to all users. Think about this before you turn APM off.
 
 ---
 
@@ -38,7 +38,7 @@ Use the same Agent installation that you use for APM. Set the infrastructure mod
 
 In this mode, the Agent doesn't run infrastructure checks or send system metrics. For more information, see [Agent infrastructure modes](https://docs.datadoghq.com/agent/configuration/infrastructure-modes/).
 
-> **Note:** Don't turn off APM on the Agent (`DD_APM_ENABLED=false`). Your service gets flag configuration through the Agent's trace port (`8126` by default). If APM is off on the Agent, that port closes and every flag evaluation returns its default value. Your service still doesn't send any traces, because tracing is turned off in the next step.
+> **Note:** Do not turn off APM on the Agent (`DD_APM_ENABLED=false`). Your service gets flag configuration through the Agent's trace port (`8126` by default). If APM is off on the Agent, that port closes and all flag evaluations return their default value. The service sends no traces, because you turn tracing off in the next step.
 
 ---
 
@@ -52,9 +52,9 @@ DD_EXPERIMENTAL_FLAGGING_PROVIDER_ENABLED=true
 DD_ENV=<YOUR_ENVIRONMENT>
 ```
 
-- `DD_TRACE_ENABLED=false` turns tracing off, so the service sends no traces. Flag evaluation keeps working, because the SDK still receives flag configuration through Remote Configuration.
-- `DD_ENV` must match one of the environments set up for your flags in Datadog. If it doesn't match, flags return their default values.
-- If the Agent isn't on the same host as the service, also set `DD_AGENT_HOST` to the Agent's address.
+- `DD_TRACE_ENABLED=false` turns tracing off. Flag evaluation continues to work, because the SDK gets flag configuration through Remote Configuration.
+- `DD_ENV` must match a Datadog environment of your flags. If it does not match, flags return their default values.
+- If the Agent is on a different host, set `DD_AGENT_HOST` to the Agent address.
 
 ---
 

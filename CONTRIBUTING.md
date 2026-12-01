@@ -51,6 +51,13 @@ Thank you for your interest in contributing to the Datadog Feature Flag Migratio
    yarn lint:fix  # Auto-fix issues
    ```
 
+7. **Run a command from source:** use `yarn <command>` in place of `npx @datadog/dd-flag-migration <command>`. For example:
+
+   ```bash
+   yarn migrate
+   yarn migration-status
+   ```
+
 Before submitting changes, always run:
 
 ```bash

@@ -8,6 +8,22 @@ Use the term "targeting filters" or "targeting" instead of "allocations" in cust
 
 Don't use "split" as a noun in customer-facing text (READMEs, CLI output, reports, and failure or skip reasons); customers don't know the term. Say "percentage rollout", or describe the behavior, such as "variation weights" or "a targeting filter that serves more than one variation". The verb is fine ("splits traffic by `visitor_id`"). Code identifiers, comments, and API fields such as `splits` may keep the name.
 
+## README changes
+
+These rules apply to `README.md` and to the guides, such as `README-LaunchDarkly.md`.
+
+- Write in [ASD-STE100](https://www.asd-ste100.org/) Simplified Technical English. Use short sentences, active voice, and one instruction per sentence.
+- Be concise. Write only what the reader needs to do the task or to understand the result.
+- Do not explain what the CLI already shows. For example, do not explain hotkeys, filtering, or prompts.
+- Do not explain failure or skip reasons that the migration report already gives.
+- Keep information that the CLI gives only after it writes to Datadog, such as destructive side effects. Scripted runs have no prompts, so readers must learn this from the guide.
+- Exception: mention **Ctrl+A** in flag selection steps. Most users want to select all flags, and the happy path should show how. Also mention **Ctrl+C** where you tell readers how to stop a migration, because the tool saves partial results only then.
+- Exception: keep the "Unsupported features" section of each guide. Readers must know before they migrate which flags the tool skips, fails, or changes. Give each feature a short list item or table row: the feature and what the tool does with it. Do not explain edge cases or precedence rules there.
+- Do not write long paragraphs about edge cases. Mention an edge case in one sentence only if the CLI gives no clear feedback about it.
+- Put provider-specific details in the guide for that provider, not in `README.md`.
+
+Bad example: a paragraph that lists each condition that causes a flag with a Skipped or Failed saved filter to fail. The flag results already give the reason for each flag. Write one sentence at most, for example: "A flag fails if the targeting that the tool writes needs a saved filter that the tool could not migrate."
+
 ## CLI boolean options
 
 All CLI boolean options must preserve three states at the parsing layer (`boolean | undefined`):
