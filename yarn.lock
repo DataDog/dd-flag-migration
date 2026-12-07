@@ -521,22 +521,23 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@datadog/flagging-core@npm:3.3.0, @datadog/flagging-core@npm:^3.3.0":
-  version: 3.3.0
-  resolution: "@datadog/flagging-core@npm:3.3.0"
+"@datadog/flagging-core@npm:3.6.0, @datadog/flagging-core@npm:^3.3.0":
+  version: 3.6.0
+  resolution: "@datadog/flagging-core@npm:3.6.0"
   dependencies:
     "@bufbuild/protobuf": "npm:^2.13.0"
+    "@noble/ciphers": "npm:^1.3.0"
     spark-md5: "npm:^3.0.2"
-  checksum: 10c0/041821f0be059dd569ee931cfa64ade558c7a2c773a4af1ea1988d0463e27a8aea4a0d719d4434f2889a0a5973c4a7ecb1cefa1a51b9951c92190fecd678b73d
+  checksum: 10c0/a6b06f9156d551a855e626c4cf5093afe6dd8b47d08d6ebd85e81e2abaa10ec455b3b6b64d9caaba0211126b5004974a5626229636727602f852505dd1e43403
   languageName: node
   linkType: hard
 
 "@datadog/openfeature-node-server@npm:^2.6.0":
-  version: 2.6.0
-  resolution: "@datadog/openfeature-node-server@npm:2.6.0"
+  version: 2.9.0
+  resolution: "@datadog/openfeature-node-server@npm:2.9.0"
   dependencies:
-    "@datadog/flagging-core": "npm:3.3.0"
-  checksum: 10c0/c66a3de9dda7020d700bc063c8fe3be0bab63ed5ff027ddf48f08265b853c7dfc8c1feaeeb41c7d66c82931db90d8f088d513bdb716c03f10a1038d09227a63a
+    "@datadog/flagging-core": "npm:3.6.0"
+  checksum: 10c0/d8a48ad18271e55c7d2b63a2e450ccb2e3ab3d0dbe5243016382bc23af0e2466e6cac91d275a0ef3ce6fa333eb80ec68035301a3fb6994f0ef2c1f42aecc9dd8
   languageName: node
   linkType: hard
 
@@ -1177,38 +1178,38 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@launchdarkly/eventsource@npm:0.2.2":
-  version: 0.2.2
-  resolution: "@launchdarkly/eventsource@npm:0.2.2"
-  checksum: 10c0/794f509aa539cdd6284c499cf719421426a52889702020c45760a25efcef53b18dbc5e5e22555cc7b8f8874ec9e28c67761312174408c4a2583c2783571f372e
+"@launchdarkly/eventsource@npm:0.2.6":
+  version: 0.2.6
+  resolution: "@launchdarkly/eventsource@npm:0.2.6"
+  checksum: 10c0/caac547abe4dcf8ce0d97687bdfad87b3fd3209e0163c152ed8cde019af8235d3095f243897fd87033594ad44634731755cad760943b6eea81400fc2ee5a2e6e
   languageName: node
   linkType: hard
 
-"@launchdarkly/js-sdk-common@npm:2.32.0":
-  version: 2.32.0
-  resolution: "@launchdarkly/js-sdk-common@npm:2.32.0"
-  checksum: 10c0/8266026da04a972ca0204c57bcfdc11664cf80c4ec5e00283bf656570f50b5995d37f954f2512d61eb0d47b8e248eb14fd31e50da9b11a19c176d9c20e390b8f
+"@launchdarkly/js-sdk-common@npm:2.32.4":
+  version: 2.32.4
+  resolution: "@launchdarkly/js-sdk-common@npm:2.32.4"
+  checksum: 10c0/d8f7ee32904b93ddb0cf49f5da5a8ed30018a7275db393f7b1cfdfded68c90f4e322887de158c93e82474d3c2ac97bcdb3881507076a5374746a4f9cf936bf1a
   languageName: node
   linkType: hard
 
-"@launchdarkly/js-server-sdk-common@npm:2.26.0":
-  version: 2.26.0
-  resolution: "@launchdarkly/js-server-sdk-common@npm:2.26.0"
+"@launchdarkly/js-server-sdk-common@npm:2.27.0":
+  version: 2.27.0
+  resolution: "@launchdarkly/js-server-sdk-common@npm:2.27.0"
   dependencies:
-    "@launchdarkly/js-sdk-common": "npm:2.32.0"
+    "@launchdarkly/js-sdk-common": "npm:2.32.4"
     semver: "npm:7.5.4"
-  checksum: 10c0/b3e168d5bbf981cfe7fe353bbc88314b7f5ef413bfe1d3f804102ccd92b676cfba10baba1ab5e6a7edfc0339ac986f65d81e220f42186db7e724f0c0516a3554
+  checksum: 10c0/da894b6d81e204063b531cc876615e164ce23351336cca784d5cc3b48642b43be9683fed6b0d6f4a4d428cfb85459b9d7d120f175dc8ffc33e2639b866a271e8
   languageName: node
   linkType: hard
 
 "@launchdarkly/node-server-sdk@npm:^9.16.0":
-  version: 9.16.0
-  resolution: "@launchdarkly/node-server-sdk@npm:9.16.0"
+  version: 9.17.2
+  resolution: "@launchdarkly/node-server-sdk@npm:9.17.2"
   dependencies:
-    "@launchdarkly/eventsource": "npm:0.2.2"
-    "@launchdarkly/js-server-sdk-common": "npm:2.26.0"
+    "@launchdarkly/eventsource": "npm:0.2.6"
+    "@launchdarkly/js-server-sdk-common": "npm:2.27.0"
     https-proxy-agent: "npm:^7.0.6"
-  checksum: 10c0/d21134a6b535302722d1b8ee3041a72357c259cc6067b7b59c7dc85f3119515b9f44c0f770153a21cbfcd9e4bf5e88b24e405d7fb697150462e0e525c6719b14
+  checksum: 10c0/7ef38409341877178a32d63fc7dac555a24ec7b535d6e84e511c78b9ea4c55770f3a5641343aaf54b047b351903ca38e13aa491e06674565422b1aac35388b26
   languageName: node
   linkType: hard
 
@@ -1255,6 +1256,13 @@ __metadata:
     "@emnapi/core": ^1.7.1 || 2.0.0-beta.2
     "@emnapi/runtime": ^1.7.1 || 2.0.0-beta.2
   checksum: 10c0/8fd47200ba18df97149dceb194d405cf1110c785f00c774746b8e6413c892c1cc3c3af41ebc6efee33b235e9f67b18ccc8c0fc35dfcd9c2f0567e5e782dac47e
+  languageName: node
+  linkType: hard
+
+"@noble/ciphers@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "@noble/ciphers@npm:1.3.0"
+  checksum: 10c0/3ba6da645ce45e2f35e3b2e5c87ceba86b21dfa62b9466ede9edfb397f8116dae284f06652c0cd81d99445a2262b606632e868103d54ecc99fd946ae1af8cd37
   languageName: node
   linkType: hard
 
@@ -1994,14 +2002,13 @@ __metadata:
   linkType: hard
 
 "axios@npm:^1.21.0":
-  version: 1.21.0
-  resolution: "axios@npm:1.21.0"
+  version: 1.22.0
+  resolution: "axios@npm:1.22.0"
   dependencies:
-    follow-redirects: "npm:^1.16.0"
+    follow-redirects: "npm:^1.16.2"
     form-data: "npm:^4.0.6"
     https-proxy-agent: "npm:^5.0.1"
-    proxy-from-env: "npm:^2.1.0"
-  checksum: 10c0/adaf1e81762aa7476b95a588f173796e9251a2683c1ffc3e2dfb3ae705c4f629976ef05ded4e7a513832214072058d480fb0bc7e46fe819621909a70f9571ed2
+  checksum: 10c0/6005369fc75b99c53502c773c4576a33a4419800841060cb0e7b3e29c076cad0f1863eeab0924e507723194d539b6e1ed5879e1d2c75af7877627eea15a334db
   languageName: node
   linkType: hard
 
@@ -2967,13 +2974,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"follow-redirects@npm:^1.16.0":
-  version: 1.16.2
-  resolution: "follow-redirects@npm:1.16.2"
+"follow-redirects@npm:^1.16.2":
+  version: 1.16.3
+  resolution: "follow-redirects@npm:1.16.3"
   peerDependenciesMeta:
     debug:
       optional: true
-  checksum: 10c0/ff38c8ceb904e505021057f58d395ea5f2e7c34257032960a76b21df1726395ce753f5678b6ee3b15210a557277c00b2607c67b682ee4dec1f33cb5147e08e90
+  checksum: 10c0/0ad440d1d921ce8d7e8cbb3a2f25a15e682086209eb49a84cf2f1d5960d0f238b697d5613893f72e7deb9c915f0bc4c7924f04a0e0c5544b8b7d3b797af5121d
   languageName: node
   linkType: hard
 
@@ -4762,13 +4769,6 @@ __metadata:
   version: 5.0.0
   resolution: "process-warning@npm:5.0.0"
   checksum: 10c0/941f48863d368ec161e0b5890ba0c6af94170078f3d6b5e915c19b36fb59edb0dc2f8e834d25e0d375a8bf368a49d490f080508842168832b93489d17843ec29
-  languageName: node
-  linkType: hard
-
-"proxy-from-env@npm:^2.1.0":
-  version: 2.1.0
-  resolution: "proxy-from-env@npm:2.1.0"
-  checksum: 10c0/ed01729fd4d094eab619cd7e17ce3698b3413b31eb102c4904f9875e677cd207392795d5b4adee9cec359dfd31c44d5ad7595a3a3ad51c40250e141512281c58
   languageName: node
   linkType: hard
 
