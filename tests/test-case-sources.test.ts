@@ -262,4 +262,26 @@ describe('SyntheticSource.collect', () => {
 
 		expect(result[0].team).toBe('');
 	});
+
+	it('looks up LD flag environments by environment key, not name', async () => {
+		const migration = makeLDMigration([{ key: 'ld-flag', name: 'LD Flag' }]);
+		(migration.flags[0] as unknown as { environments: unknown }).environments =
+			{
+				production: {
+					on: true,
+					targets: [{ values: ['vip-user'], variation: 0 }],
+					rules: [],
+				},
+			};
+
+		const source = new SyntheticSource();
+		const byKey = await source.collect(migration, 'production');
+		const byName = await source.collect(migration, 'Production');
+
+		expect(byKey[0].testCases.map((t) => t.label)).toEqual([
+			'no attributes',
+			'target key=vip-user',
+		]);
+		expect(byName[0].testCases.map((t) => t.label)).toEqual(['no attributes']);
+	});
 });

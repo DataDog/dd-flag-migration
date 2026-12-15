@@ -121,6 +121,7 @@ async function printHeader(): Promise<void> {
  */
 async function validateLDSdkKey(
 	migration: LDMigrationFile,
+	sourceEnvKey: string,
 	sourceEnvName: string,
 ): Promise<string> {
 	const ldApiKey = process.env.LAUNCHDARKLY_API_KEY?.trim();
@@ -132,7 +133,7 @@ async function validateLDSdkKey(
 			const fetchedSdkKey = await fetchEnvironmentSdkKey(
 				ldApiKey,
 				migration.projectKey,
-				sourceEnvName,
+				sourceEnvKey,
 			);
 			if (fetchedSdkKey) {
 				console.log(
@@ -1050,6 +1051,7 @@ async function main(): Promise<void> {
 	if (isLD) {
 		providerSdkKey = await validateLDSdkKey(
 			migration as unknown as LDMigrationFile,
+			sourceEnvId,
 			sourceEnvName,
 		);
 	} else {
@@ -1092,7 +1094,8 @@ async function main(): Promise<void> {
 
 	let flagTestCases: FlagWithTestCases[];
 	try {
-		flagTestCases = await source.collect(migration, sourceEnvName);
+		// flag.environments is keyed by LaunchDarkly environment key, not name.
+		flagTestCases = await source.collect(migration, sourceEnvId);
 	} catch (err) {
 		console.error(
 			chalk.red('\n  Error loading test cases:'),
