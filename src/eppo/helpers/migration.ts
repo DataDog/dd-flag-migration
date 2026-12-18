@@ -1,3 +1,4 @@
+import { buildVariantMigrationMetadata } from '../../datadog/helpers.js';
 import {
 	type BucketingMode,
 	type DatadogAllocationForFlagCreation,
@@ -41,16 +42,22 @@ function uniqueVariantKey(preferredKey: string, usedKeys: Set<string>): string {
 	return key;
 }
 
-// Datadog requires JSON variant values to be objects. Eppo sometimes stores JSON
-// arrays as variant_key values, so wrap them.
-export function normalizeJsonVariantValue(raw: string): string {
+// Keep the Datadog wrapper, but distinguish it from an object that Eppo already stored.
+function normalizeJsonVariantValue(
+	raw: string,
+	recordArrayShape: boolean,
+): Pick<SourceVariant, 'value' | 'isEppoTopLevelArray'> {
 	try {
 		const parsed = JSON.parse(raw);
-		if (Array.isArray(parsed)) return JSON.stringify({ value: parsed });
+		const isArray = Array.isArray(parsed);
+		return {
+			value: isArray ? JSON.stringify({ value: parsed }) : raw,
+			...(recordArrayShape ? { isEppoTopLevelArray: isArray } : {}),
+		};
 	} catch {
-		// not valid JSON — pass through as-is
+		// Preserve invalid input without making a claim about its shape.
+		return { value: raw };
 	}
-	return raw;
 }
 
 export function buildVariationIdToKey(flag: EppoFlag): Map<number, string> {
@@ -62,15 +69,34 @@ export function buildVariationIdToKey(flag: EppoFlag): Map<number, string> {
 	return variationIdToKey;
 }
 
-export function buildVariants(flag: EppoFlag): SourceVariant[] {
+export function canSyncEppoArrayHint(
+	flag: EppoFlag,
+	target: DatadogFlagEntry | undefined,
+): boolean {
+	return (
+		target?.value_type === 'JSON' &&
+		target.migration_metadata?.provider === 'eppo' &&
+		target.migration_metadata.source_id === String(flag.id)
+	);
+}
+
+export function buildVariants(
+	flag: EppoFlag,
+	recordArrayShape = true,
+): SourceVariant[] {
 	const isJsonFlag = flag.variation_type === 'JSON';
 	const variationIdToKey = buildVariationIdToKey(flag);
 	return (flag.variations ?? []).map((v) => ({
 		key: variationIdToKey.get(v.id) ?? slugify(v.name),
 		name: v.name,
-		value: isJsonFlag
-			? normalizeJsonVariantValue(v.variant_key)
-			: v.variant_key,
+		...(isJsonFlag
+			? normalizeJsonVariantValue(
+					v.variant_key,
+					recordArrayShape &&
+						Number.isSafeInteger(flag.id) &&
+						Number.isSafeInteger(v.id),
+				)
+			: { value: v.variant_key }),
 		// EppoFlagVariation.id is the stable identifier — survives renames.
 		sourceId: String(v.id),
 	}));
@@ -80,15 +106,11 @@ export function buildVariants(flag: EppoFlag): SourceVariant[] {
 export function toCreateFlagVariants(
 	variants: SourceVariant[],
 ): DatadogCreateFlagRequest['variants'] {
-	return variants.map(({ key, name, value, sourceId }) => ({
-		key,
-		name,
-		value,
-		migration_metadata: {
-			provider: 'eppo',
-			source_id: sourceId,
-			source_key: key,
-		},
+	return variants.map((variant) => ({
+		key: variant.key,
+		name: variant.name,
+		value: variant.value,
+		migration_metadata: buildVariantMigrationMetadata('eppo', variant),
 	}));
 }
 

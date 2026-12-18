@@ -18,6 +18,7 @@ import {
 	mapOperator,
 	mapVariationType,
 	matchDatadogTeamHandle,
+	toCreateFlagVariants,
 } from '../../src/eppo/helpers/migration.js';
 import { ddDev, ddProd, makeAllocation, makeFlag } from './helpers.js';
 
@@ -203,21 +204,51 @@ describe('buildVariants', () => {
 		]);
 	});
 
-	it('normalizes JSON array variant values', () => {
+	it.each([
+		['JSON', '[]', '{"value":[]}', true],
+		['JSON', ' [[1],null] ', '{"value":[[1],null]}', true],
+		['JSON', '{"value":[[1],null]}', '{"value":[[1],null]}', false],
+		['JSON', '{"nested":{"array":[1]}}', '{"nested":{"array":[1]}}', false],
+		['JSON', 'null', 'null', false],
+		['JSON', '[1,]', '[1,]', false],
+		['STRING', '[1]', '[1]', false],
+	])('serializes %s input %s for flag creation', (type, raw, value, hint) => {
+		const flag = makeFlag({
+			id: 1,
+			key: 'test',
+			variation_type: type,
+			variations: [{ id: 100, name: 'Test Variant', variant_key: raw }],
+		});
+
+		expect(toCreateFlagVariants(buildVariants(flag))).toEqual([
+			{
+				key: 'test-variant',
+				name: 'Test Variant',
+				value,
+				migration_metadata: {
+					provider: 'eppo',
+					source_id: '100',
+					source_key: 'test-variant',
+					...(hint ? { is_top_level_array: true } : {}),
+				},
+			},
+		]);
+	});
+
+	it('keeps wrapping without a hint when target or source lineage is unresolved', () => {
 		const flag = makeFlag({
 			id: 1,
 			key: 'test',
 			variation_type: 'JSON',
-			variations: [
-				{ id: 100, name: 'Array', variant_key: '["a","b"]' },
-				{ id: 200, name: 'Object', variant_key: '{"enabled":true}' },
-			],
+			variations: [{ id: 100, name: 'Array', variant_key: '[1]' }],
 		});
-
-		expect(buildVariants(flag).map((v) => v.value)).toEqual([
-			'{"value":["a","b"]}',
-			'{"enabled":true}',
-		]);
+		for (const variants of [
+			buildVariants(flag, false),
+			buildVariants({ ...flag, id: Number.NaN }),
+		]) {
+			expect(variants[0]?.value).toBe('{"value":[1]}');
+			expect(variants[0]).not.toHaveProperty('isEppoTopLevelArray');
+		}
 	});
 });
 

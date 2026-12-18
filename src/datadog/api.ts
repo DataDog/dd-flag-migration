@@ -6,6 +6,7 @@ import {
 } from './auth.js';
 import { flagNameCandidate, MAX_FLAG_NAME_SUFFIX } from './flag-names.js';
 import {
+	buildVariantMigrationMetadata,
 	eppoSourceIdLookupKey,
 	FEATURE_FLAG_PAGE_LIMIT,
 	nextFeatureFlagOffset,
@@ -236,6 +237,7 @@ type JsonApiFlag = {
 	attributes: {
 		key: string;
 		name: string;
+		value_type?: string;
 		tags?: string[];
 		archived_at?: string | null;
 		migration_metadata?: MigrationMetadata;
@@ -311,6 +313,9 @@ export async function fetchDatadogFlags(
 				id: f.id,
 				key: f.attributes.key,
 				...(f.attributes.name !== undefined ? { name: f.attributes.name } : {}),
+				...(f.attributes.value_type !== undefined
+					? { value_type: f.attributes.value_type }
+					: {}),
 				...(f.attributes.tags !== undefined ? { tags: f.attributes.tags } : {}),
 				...(f.attributes.archived_at !== undefined
 					? { archived_at: f.attributes.archived_at }
@@ -1217,11 +1222,10 @@ export async function syncVariantsCreatesAndUpdates(
 			{
 				name: v.name,
 				value: v.value,
-				migrationMetadata: {
-					provider,
-					source_id: v.sourceId,
-					source_key: v.sourceKey,
-				},
+				migrationMetadata:
+					provider === 'eppo' && v.preserveEppoArrayHint
+						? undefined
+						: buildVariantMigrationMetadata(provider, v),
 			},
 			site,
 		);
@@ -1238,11 +1242,7 @@ export async function syncVariantsCreatesAndUpdates(
 				key: v.key,
 				name: v.name,
 				value: v.value,
-				migrationMetadata: {
-					provider,
-					source_id: v.sourceId,
-					source_key: sourceKey,
-				},
+				migrationMetadata: buildVariantMigrationMetadata(provider, v),
 			},
 			site,
 		);
