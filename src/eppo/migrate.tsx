@@ -954,8 +954,7 @@ async function confirmMigration(
 					continue;
 				}
 				const isJsonFlag = flag.variation_type === 'JSON';
-				const variants = buildVariants(flag);
-				if (variants.length === 0) {
+				if (!flag.variations?.length) {
 					doSkip(
 						flag.key,
 						`Skipped ${chalk.cyan(flag.key)} — no variants`,
@@ -1033,6 +1032,14 @@ async function confirmMigration(
 					);
 					continue;
 				}
+				// Preserve the prior sync for targets without confirmed Eppo JSON lineage.
+				const variants = buildVariants(
+					flag,
+					existingFlagId === undefined ||
+						(existingFlag?.value_type === 'JSON' &&
+							existingFlag.migration_metadata?.provider === 'eppo' &&
+							existingFlag.migration_metadata.source_id === String(flag.id)),
+				);
 				// Every new flag buckets the Eppo way, whether or not it has splits
 				// today: the mode is immutable and the flag can gain splits before
 				// cutover. Flags migrated before Eppo bucketing keep Datadog's.

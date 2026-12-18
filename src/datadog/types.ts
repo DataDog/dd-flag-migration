@@ -24,6 +24,7 @@ export interface DatadogFlagEntry {
 	id: string;
 	key: string;
 	name?: string;
+	value_type?: string;
 	tags?: string[];
 	archived_at?: string | null;
 	migration_metadata?: MigrationMetadata;
@@ -271,6 +272,7 @@ export interface VariantMigrationMetadata {
 	source_id: string;
 	/** Slugified source key at migration time — useful for debugging drift. */
 	source_key: string;
+	is_top_level_array?: true;
 }
 
 export interface SourceVariant {
@@ -280,6 +282,8 @@ export interface SourceVariant {
 	/** Stable identifier from the source platform's variation. Required so the
 	 * diff can survive renames of the variation name (which feeds `key`). */
 	sourceId: string;
+	/** Original Eppo JSON root shape, when known and eligible for sync. */
+	isEppoTopLevelArray?: boolean;
 }
 
 export interface VariantSyncCounts {
@@ -297,18 +301,14 @@ export interface VariantSyncPlan {
 	 * drift from `sourceKey` (the new slugified source key). UUID stability is
 	 * what matters: allocations reference variants by UUID, not by key.
 	 */
-	toUpdate: Array<{
-		id: string;
-		/** Existing DD key — never changes (variant key is immutable). */
-		key: string;
-		name: string;
-		value: string;
-		/** Stable source identifier — propagated into migration_metadata. */
-		sourceId: string;
-		/** Current slugified source key — propagated into migration_metadata
-		 * for traceability even though the DD key itself stays the same. */
-		sourceKey: string;
-	}>;
+	toUpdate: Array<
+		SourceVariant & {
+			id: string;
+			/** Current slugified source key — propagated into migration_metadata
+			 * for traceability even though the DD key itself stays the same. */
+			sourceKey: string;
+		}
+	>;
 	toDelete: Array<{ id: string; key: string }>;
 }
 

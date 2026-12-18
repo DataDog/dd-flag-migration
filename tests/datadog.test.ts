@@ -2603,6 +2603,126 @@ describe('syncVariants', () => {
 		});
 	}
 
+	it.each([
+		['genuine object to array', false, true],
+		['array to genuine object', true, false],
+		['unchanged array', true, true],
+		['unresolved source shape', true, undefined],
+	])('syncs Eppo JSON with identical stored bytes: %s', async (_, before, after) => {
+		const metadata = { provider: 'eppo', source_id: '100', source_key: 'json' };
+		const value = '{"value":[1]}';
+		const existing = {
+			id: 'variant-1',
+			key: 'json',
+			name: 'JSON',
+			value,
+			migration_metadata: {
+				...metadata,
+				...(before
+					? {
+							is_top_level_array: true,
+							eppo_array_value_sha256: 'server-managed',
+						}
+					: {}),
+			},
+		};
+		const source = [
+			{
+				key: 'json',
+				name: 'JSON',
+				value,
+				sourceId: '100',
+				isEppoTopLevelArray: after,
+			},
+		];
+		mockFlagDetail('flag-1', [existing]);
+		const path = '/api/v2/feature-flags/flag-1/variants/variant-1';
+		mock.onPut(`${BASE}${path}`).reply(200, {});
+
+		const actual = await syncVariantsCreatesAndUpdates(
+			API_KEY,
+			APP_KEY,
+			'flag-1',
+			source,
+			'eppo',
+			SITE,
+		);
+		const dryRun = buildVariantSyncDryRunRequests(
+			'flag-1',
+			source,
+			[existing],
+			'eppo',
+		);
+		if (after === undefined || after === before) {
+			expect(actual.counts.updated).toBe(0);
+			expect(mock.history.put).toHaveLength(0);
+			expect(dryRun.createUpdateRequests).toEqual([]);
+			return;
+		}
+
+		const body = {
+			data: {
+				type: 'variants',
+				id: 'variant-1',
+				attributes: {
+					name: 'JSON',
+					value,
+					migration_metadata: {
+						...metadata,
+						...(after ? { is_top_level_array: true } : {}),
+					},
+				},
+			},
+		};
+		expect(actual.counts).toEqual({ added: 0, updated: 1, deleted: 0 });
+		expect(actual.variantKeyToId.get('json')).toBe('variant-1');
+		expect(mock.history.put).toHaveLength(1);
+		expect(mock.history.put[0]?.url).toBe(`${BASE}${path}`);
+		expect(JSON.parse(mock.history.put[0]?.data as string)).toEqual(body);
+		expect(dryRun.createUpdateRequests).toEqual([
+			{ method: 'PUT', path, body },
+		]);
+	});
+
+	it('sends the Eppo JSON array hint when adding a variant to an existing flag', async () => {
+		mockFlagDetail('flag-1', []);
+		const path = '/api/v2/feature-flags/flag-1/variants';
+		const variant = { key: 'array', name: 'Array', value: '{"value":[]}' };
+		const source = [{ ...variant, sourceId: '100', isEppoTopLevelArray: true }];
+		mock.onPost(`${BASE}${path}`).reply(201, {
+			data: { id: 'variant-1', attributes: variant },
+		});
+
+		await syncVariantsCreatesAndUpdates(
+			API_KEY,
+			APP_KEY,
+			'flag-1',
+			source,
+			'eppo',
+			SITE,
+		);
+		const body = {
+			data: {
+				type: 'variants',
+				attributes: {
+					...variant,
+					migration_metadata: {
+						provider: 'eppo',
+						source_id: '100',
+						source_key: 'array',
+						is_top_level_array: true,
+					},
+				},
+			},
+		};
+		expect(mock.history.post).toHaveLength(1);
+		expect(JSON.parse(mock.history.post[0]?.data as string)).toEqual(body);
+		expect(
+			buildVariantSyncDryRunRequests('flag-1', source, [], 'eppo')
+				.createUpdateRequests,
+		).toEqual([{ method: 'POST', path, body }]);
+	});
+
 	it('adds, updates, and deletes variants based on key diff', async () => {
 		mockFlagDetail('flag-1', [
 			{

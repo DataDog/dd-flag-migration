@@ -2,6 +2,7 @@ import type {
 	DatadogVariantDetail,
 	FeatureFlagPageMeta,
 	SourceVariant,
+	VariantMigrationMetadata,
 	VariantSyncPlan,
 } from './types.js';
 
@@ -40,6 +41,20 @@ export function nextFeatureFlagOffset(
 }
 
 // ─── Variant Sync ─────────────────────────────────────────────────────────────
+
+export function buildVariantMigrationMetadata(
+	provider: VariantMigrationMetadata['provider'],
+	variant: SourceVariant & { sourceKey?: string },
+): VariantMigrationMetadata {
+	return {
+		provider,
+		source_id: variant.sourceId,
+		source_key: variant.sourceKey ?? variant.key,
+		...(provider === 'eppo' && variant.isEppoTopLevelArray
+			? { is_top_level_array: true }
+			: {}),
+	};
+}
 
 function readSourceIdFromMetadata(
 	meta: Record<string, unknown> | undefined,
@@ -125,22 +140,26 @@ export function planVariantSync(
 		// identical so they get stamped with source_id for future runs.
 		const renamed = existing.key !== sv.key;
 		const legacyFallback = existingBySid === undefined;
+		// A wrapped array and a genuine object can have identical stored values.
+		const arrayHintChanged =
+			sv.isEppoTopLevelArray !== undefined &&
+			sv.isEppoTopLevelArray !==
+				(existing.migration_metadata?.is_top_level_array === true);
 
 		if (
 			existing.name !== sv.name ||
 			existing.value !== sv.value ||
 			renamed ||
-			legacyFallback
+			legacyFallback ||
+			arrayHintChanged
 		) {
 			toUpdate.push({
+				...sv,
 				id: existing.id,
 				// Keep the DD-side key: variant key is immutable on the backend.
 				// After a source rename the DD key may drift from sv.key — that's
 				// expected. UUID stability is the contract that matters.
 				key: existing.key,
-				name: sv.name,
-				value: sv.value,
-				sourceId: sv.sourceId,
 				sourceKey: sv.key,
 			});
 		}
@@ -224,11 +243,7 @@ export function buildVariantSyncDryRunRequests(
 					attributes: {
 						name: v.name,
 						value: v.value,
-						migration_metadata: {
-							provider,
-							source_id: v.sourceId,
-							source_key: v.sourceKey,
-						},
+						migration_metadata: buildVariantMigrationMetadata(provider, v),
 					},
 				},
 			},
@@ -247,11 +262,7 @@ export function buildVariantSyncDryRunRequests(
 						key: v.key,
 						name: v.name,
 						value: v.value,
-						migration_metadata: {
-							provider,
-							source_id: v.sourceId,
-							source_key: sourceKey,
-						},
+						migration_metadata: buildVariantMigrationMetadata(provider, v),
 					},
 				},
 			},
