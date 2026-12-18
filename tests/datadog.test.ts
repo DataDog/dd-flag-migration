@@ -2684,6 +2684,75 @@ describe('syncVariants', () => {
 		]);
 	});
 
+	it.each([
+		[
+			'rename with the same lineage and value',
+			'eppo',
+			'100',
+			'{"value":[1]}',
+			true,
+		],
+		['value replacement', 'eppo', '100', '{"value":[2]}', false],
+		['different provider', 'launchdarkly', '100', '{"value":[1]}', false],
+		['missing source ID', 'eppo', undefined, '{"value":[1]}', false],
+	])('handles an unresolved Eppo array hint on %s', async (_, provider, sourceId, value, preserve) => {
+		const existing = {
+			id: 'variant-1',
+			key: 'old',
+			name: 'Old',
+			value: '{"value":[1]}',
+			migration_metadata: {
+				provider,
+				source_id: sourceId,
+				source_key: 'old',
+				is_top_level_array: true,
+				eppo_array_value_sha256: 'server-managed',
+			},
+		};
+		// An unresolved variant with no source ID match can fall back to its key.
+		const key = sourceId === undefined ? 'old' : 'new';
+		const variants = [{ key, name: 'New', value, sourceId: '100' }];
+		const path = '/api/v2/feature-flags/flag-1/variants/variant-1';
+		mockFlagDetail('flag-1', [existing]);
+		mock.onPut(`${BASE}${path}`).reply(200);
+
+		const result = await syncVariantsCreatesAndUpdates(
+			API_KEY,
+			APP_KEY,
+			'flag-1',
+			variants,
+			'eppo',
+			SITE,
+		);
+		const body = {
+			data: {
+				id: 'variant-1',
+				type: 'variants',
+				attributes: {
+					name: 'New',
+					value,
+					...(preserve
+						? {}
+						: {
+								migration_metadata: {
+									provider: 'eppo',
+									source_id: '100',
+									source_key: key,
+								},
+							}),
+				},
+			},
+		};
+		expect(result.counts).toEqual({ added: 0, updated: 1, deleted: 0 });
+		expect(result.variantKeyToId.get(key)).toBe('variant-1');
+		expect(mock.history.put).toHaveLength(1);
+		expect(JSON.parse(mock.history.put[0]?.data as string)).toEqual(body);
+		expect(
+			buildVariantSyncDryRunRequests('flag-1', variants, [existing], 'eppo')
+				.createUpdateRequests,
+		).toEqual([{ method: 'PUT', path, body }]);
+	});
+
 	it('sends the Eppo JSON array hint when adding a variant to an existing flag', async () => {
 		mockFlagDetail('flag-1', []);
 		const path = '/api/v2/feature-flags/flag-1/variants';

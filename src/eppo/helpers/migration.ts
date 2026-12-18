@@ -69,6 +69,17 @@ export function buildVariationIdToKey(flag: EppoFlag): Map<number, string> {
 	return variationIdToKey;
 }
 
+export function canSyncEppoArrayHint(
+	flag: EppoFlag,
+	target: DatadogFlagEntry | undefined,
+): boolean {
+	return (
+		target?.value_type === 'JSON' &&
+		target.migration_metadata?.provider === 'eppo' &&
+		target.migration_metadata.source_id === String(flag.id)
+	);
+}
+
 export function buildVariants(
 	flag: EppoFlag,
 	recordArrayShape = true,

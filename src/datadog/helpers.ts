@@ -56,6 +56,17 @@ export function buildVariantMigrationMetadata(
 	};
 }
 
+export function eppoArrayHintDiffers(
+	source: SourceVariant,
+	target: DatadogVariantDetail,
+): boolean {
+	return (
+		source.isEppoTopLevelArray !== undefined &&
+		source.isEppoTopLevelArray !==
+			(target.migration_metadata?.is_top_level_array === true)
+	);
+}
+
 function readSourceIdFromMetadata(
 	meta: Record<string, unknown> | undefined,
 ): string | undefined {
@@ -141,10 +152,16 @@ export function planVariantSync(
 		const renamed = existing.key !== sv.key;
 		const legacyFallback = existingBySid === undefined;
 		// A wrapped array and a genuine object can have identical stored values.
-		const arrayHintChanged =
-			sv.isEppoTopLevelArray !== undefined &&
-			sv.isEppoTopLevelArray !==
-				(existing.migration_metadata?.is_top_level_array === true);
+		const arrayHintChanged = eppoArrayHintDiffers(sv, existing);
+
+		// Replacing metadata would clear the binding. Let the service keep it
+		// only when this write changes neither the value nor the variant lineage.
+		const preserveEppoArrayHint =
+			sv.isEppoTopLevelArray === undefined &&
+			existing.value === sv.value &&
+			existingBySid !== undefined &&
+			existing.migration_metadata?.provider === 'eppo' &&
+			existing.migration_metadata.is_top_level_array === true;
 
 		if (
 			existing.name !== sv.name ||
@@ -161,6 +178,7 @@ export function planVariantSync(
 				// expected. UUID stability is the contract that matters.
 				key: existing.key,
 				sourceKey: sv.key,
+				...(preserveEppoArrayHint ? { preserveEppoArrayHint: true } : {}),
 			});
 		}
 	}
@@ -243,7 +261,14 @@ export function buildVariantSyncDryRunRequests(
 					attributes: {
 						name: v.name,
 						value: v.value,
-						migration_metadata: buildVariantMigrationMetadata(provider, v),
+						...(provider === 'eppo' && v.preserveEppoArrayHint
+							? {}
+							: {
+									migration_metadata: buildVariantMigrationMetadata(
+										provider,
+										v,
+									),
+								}),
 					},
 				},
 			},

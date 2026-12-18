@@ -78,6 +78,7 @@ import {
 	buildDefaultVariantKeyPerEnv,
 	buildEppoFlagTags,
 	buildVariants,
+	canSyncEppoArrayHint,
 	classifyExistingFlag,
 	findEppoAudienceBlockers,
 	findEppoMigrationBlockers,
@@ -1036,9 +1037,7 @@ async function confirmMigration(
 				const variants = buildVariants(
 					flag,
 					existingFlagId === undefined ||
-						(existingFlag?.value_type === 'JSON' &&
-							existingFlag.migration_metadata?.provider === 'eppo' &&
-							existingFlag.migration_metadata.source_id === String(flag.id)),
+						canSyncEppoArrayHint(flag, existingFlag),
 				);
 				// Every new flag buckets the Eppo way, whether or not it has splits
 				// today: the mode is immutable and the flag can gain splits before

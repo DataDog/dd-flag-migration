@@ -307,6 +307,8 @@ export interface VariantSyncPlan {
 			/** Current slugified source key — propagated into migration_metadata
 			 * for traceability even though the DD key itself stays the same. */
 			sourceKey: string;
+			/** Omit replacement metadata so the service keeps an existing binding. */
+			preserveEppoArrayHint?: true;
 		}
 	>;
 	toDelete: Array<{ id: string; key: string }>;

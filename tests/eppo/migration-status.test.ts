@@ -153,6 +153,71 @@ function actual(config: EppoMigrationStatusComparisonInput) {
 	return required(config.datadogDetails.get(entry.id));
 }
 
+describe('Eppo JSON array hint status', () => {
+	function jsonInput(raw: string, hint: boolean) {
+		const config = input();
+		config.sourceFlags[0].variation_type = 'JSON';
+		required(config.sourceFlags[0].variations)[0].variant_key = raw;
+		config.datadogFlags[0].value_type = 'JSON';
+		const datadog = actual(config);
+		datadog.valueType = 'JSON';
+		datadog.variants[0].value = '{"value":[1]}';
+		if (hint)
+			required(datadog.variants[0].migration_metadata).is_top_level_array =
+				true;
+		return config;
+	}
+
+	it.each([
+		['[1]', false, 'out-of-sync'],
+		['{"value":[1]}', true, 'out-of-sync'],
+		['[1]', true, 'in-sync'],
+		['{"value":[1]}', false, 'in-sync'],
+	])('compares hint for %s against target hint %s', (raw, hint, status) => {
+		expect(compare(jsonInput(raw, hint))).toMatchObject({
+			status,
+			flagWideChanges: status === 'out-of-sync' ? ['variants'] : [],
+			flagWideDetails:
+				status === 'out-of-sync'
+					? ['Variant "On" has a different JSON root-array hint.']
+					: [],
+		});
+	});
+
+	it.each([
+		'unknown shape',
+		'missing target type',
+		'non-JSON target',
+		'conflicting detail lineage',
+		'missing variant lineage',
+		'wrong variant provider',
+	])('does not claim hint drift with %s', (gap) => {
+		const config = jsonInput('[1]', false);
+		const datadog = actual(config);
+		if (gap === 'unknown shape') {
+			required(config.sourceFlags[0].variations)[0].variant_key = '[1,]';
+			datadog.variants[0].value = '[1,]';
+			required(datadog.variants[0].migration_metadata).is_top_level_array =
+				true;
+		}
+		if (gap === 'missing target type') delete config.datadogFlags[0].value_type;
+		if (gap === 'non-JSON target') datadog.valueType = 'STRING';
+		if (gap === 'conflicting detail lineage') {
+			datadog.migrationMetadata = { provider: 'eppo', source_id: 'other' };
+		}
+		if (gap === 'missing variant lineage')
+			delete datadog.variants[0].migration_metadata;
+		if (gap === 'wrong variant provider') {
+			required(datadog.variants[0].migration_metadata).provider =
+				'launchdarkly';
+		}
+		expect(compare(config)).toMatchObject({
+			status: 'in-sync',
+			flagWideDetails: [],
+		});
+	});
+});
+
 describe('Eppo migration status', () => {
 	it('matches defaults, targeting, raw weights, exposure and Eppo IDs', () => {
 		expect(compare()).toMatchObject({

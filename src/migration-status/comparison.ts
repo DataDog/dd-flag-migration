@@ -1,4 +1,5 @@
 import { resolveFlagNameForSync } from '../datadog/flag-names.js';
+import { eppoArrayHintDiffers } from '../datadog/helpers.js';
 import type {
 	DatadogAllocationForFlagCreation,
 	DatadogStatusAllocation,
@@ -387,6 +388,15 @@ export function compareSourceVariants(
 				normalizeVariantValue(variant.value)
 		) {
 			details.push(`Variant "${variant.name}" differs.`);
+		}
+		if (
+			candidate.migration_metadata?.provider === 'eppo' &&
+			candidate.migration_metadata.source_id === variant.sourceId &&
+			eppoArrayHintDiffers(variant, candidate)
+		) {
+			details.push(
+				`Variant "${variant.name}" has a different JSON root-array hint.`,
+			);
 		}
 		unmatched.splice(index, 1);
 	}

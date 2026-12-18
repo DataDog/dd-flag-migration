@@ -10,6 +10,7 @@ import {
 	buildAllocations,
 	buildDefaultVariantKeyPerEnv,
 	buildVariants,
+	canSyncEppoArrayHint,
 	findEppoMigrationBlockers,
 } from '../eppo/helpers/migration.js';
 import type { EppoFlag } from '../eppo/types.js';
@@ -97,6 +98,7 @@ export function compareEppoMigrationStatus(
 			'Saved-filter references are compared, but saved-filter contents are not assessed.',
 			'Legacy migrations retain Datadog bucketing: matching configuration does not guarantee identical subject assignments in splits or partial rollouts.',
 			'Datadog cannot clear an existing default. A removed Eppo default is reported as a difference even though re-migration retains it.',
+			'JSON root-array hints are compared only when the source shape is known and the Datadog flag type and Eppo flag and variant lineage are confirmed.',
 			'Current differences do not establish which platform changed after migration.',
 		],
 	};
@@ -155,7 +157,15 @@ function compareFlag(
 		result.flagWideChanges.push('name');
 		result.flagWideDetails.push('Flag name differs.');
 	}
-	const variants = buildVariants(source);
+	const canCompareArrayHint =
+		canSyncEppoArrayHint(source, link.datadog) &&
+		canSyncEppoArrayHint(source, {
+			...link.datadog,
+			value_type: actual.valueType ?? link.datadog.value_type,
+			migration_metadata:
+				actual.migrationMetadata ?? link.datadog.migration_metadata,
+		});
+	const variants = buildVariants(source, canCompareArrayHint);
 	const variantDetails = compareSourceVariants(variants, actual);
 	if (variantDetails.length) {
 		result.flagWideChanges.push('variants');

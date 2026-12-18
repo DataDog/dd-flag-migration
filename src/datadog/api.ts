@@ -1222,7 +1222,10 @@ export async function syncVariantsCreatesAndUpdates(
 			{
 				name: v.name,
 				value: v.value,
-				migrationMetadata: buildVariantMigrationMetadata(provider, v),
+				migrationMetadata:
+					provider === 'eppo' && v.preserveEppoArrayHint
+						? undefined
+						: buildVariantMigrationMetadata(provider, v),
 			},
 			site,
 		);
